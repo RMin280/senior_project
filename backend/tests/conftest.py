@@ -101,6 +101,7 @@ def app(tmp_path_factory, raw):
                        "ZIP_PATH": d / "zip_county.csv",
                        "COMPARISON_PATH": d / "comparison.json",
                        "COMPARISON_PREDS_PATH": d / "comparison_predictions.parquet",
+                       "DATABASE_URL": None,
                        "TESTING": True})
 
 

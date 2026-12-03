@@ -20,7 +20,10 @@ You can start editing the page by modifying `app/page.tsx`. The page auto-update
 
 ## Connecting to the API
 
-The dashboard reads live data from the Flask API, so start that first (see [backend/README.md](../backend/README.md)). Without it, ZIP pages show an error screen.
+The dashboard reads data from the Flask API, which queries Supabase PostgreSQL
+for air-quality and ZIP data. Start and configure the backend first (see
+[backend/README.md](../backend/README.md)). Without it, ZIP pages show an error
+screen.
 
 ## Pages
 

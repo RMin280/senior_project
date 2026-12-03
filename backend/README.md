@@ -1,20 +1,73 @@
 # Backend: Flask REST API
 
-Serves AQI history and next-day forecasts to the frontend. Everything is loaded into memory at startup (~3 s), so requests take a few milliseconds.
+Serves AQI data and forecasts to the frontend. AQI history, current readings,
+ZIP lookups, map points, and pollutant history are read from Supabase PostgreSQL.
+The existing model artifacts and weather inputs still power the forecast API.
 
 ## Setup and run
 
-You need the model data and a trained model first. See [../model/README.md](../model/README.md).
+You need the model data and trained model first. See
+[../model/README.md](../model/README.md). Copy `.env.example` to `.env` and set
+`DATABASE_URL` and `GOOGLE_AIR_QUALITY_API_KEY`. Keep both values server-side;
+do not expose them to the Next.js frontend.
+
+Use the **Session pooler** connection URI copied from Supabase Dashboard >
+**Connect**. The direct database hostname can resolve only to IPv6, which will
+fail from IPv4-only networks with `Network is unreachable`. Keep `sslmode=require`
+in the URI; the backend also enforces SSL and uses a 10-second connection
+timeout.
+
+The backend expects the existing `aqi_metrics`, `weather_metrics`, and
+case-sensitive `"Counties"` tables shown in your schema. Apply
+`migrations/001_air_quality.sql` in the Supabase SQL Editor to add the ZIP,
+pollutant, monitor, and Google realtime tables before importing data.
 
 ```bash
 cd backend
 python -m venv .venv
-.venv/Scripts/pip install -r requirements.txt   # Windows (Mac/Linux: .venv/bin/pip)
-.venv/Scripts/python run.py                     # http://localhost:5000/api/health
-.venv/Scripts/python -m pytest                  # tests (no real data needed)
+pip install -r requirements.txt
+python import_historical.py
+python run.py
+python -m pytest
 ```
 
-`data/zip_county.csv` (Texas zip → county) is committed. To rebuild it from Census files, run `python build_zip_lookup.py`.
+If AQI history is already in Supabase and only ZIP searches need seeding, run
+`python import_historical.py --zip-only`.
+
+`data/zip_county.csv` (Texas ZIP → county) is committed. To rebuild it from
+Census files, run `python build_zip_lookup.py`.
+
+### Realtime Google readings
+
+The sync reads county centroids from `model/data/counties.csv`, calls Google's
+`currentConditions:lookup` endpoint, and stores the US EPA AQI index when
+available. It inserts a county reading only if its Google observation timestamp
+is newer than every timestamp already stored for that county. The table's
+`(county_code, observed_at)` primary key also prevents duplicate inserts.
+For each newly accepted observation from today, it also upserts that county's
+daily row in `aqi_metrics`, so the history endpoint and calendar reflect Google
+data. It does not backfill `aqi_metrics` with older Google observations.
+
+Google's history endpoint is limited to 30 days. To fill earlier gaps in the
+calendar, use the existing AirNow daily archive:
+
+```bash
+python sync_airnow_history.py --days 245
+```
+
+This adds recent AirNow county, pollutant, and monitor observations without
+overwriting existing AQI dates. Adjust `--days` to choose another range.
+
+Run once to test:
+
+```bash
+python sync_google_air_quality.py
+```
+
+Schedule that command every 15 minutes (for example with cron or your hosting
+provider's scheduler). The command exits with an error if Google or PostgreSQL
+fails; prior successful county inserts remain committed. It does not backfill
+Google history.
 
 ## Endpoints
 
@@ -50,11 +103,14 @@ Example: `GET /api/zip/75201` returns
 ## Layout
 
 - `app/__init__.py`: routes
-- `app/store.py`: loads data and model, answers queries. When the PostgreSQL database is ready, this is the only file that needs to change.
+- `app/database.py`: PostgreSQL queries and timestamp-safe realtime inserts
+- `app/store.py`: database-backed AQI and ZIP reads plus forecast/model logic
+- `migrations/001_air_quality.sql`: Supabase schema
+- `import_historical.py`: one-time EPA/AirNow/ZIP import
+- `sync_google_air_quality.py`: scheduled realtime Google ingestion
 - `tests/`: API and model tests on a small fake dataset (95% coverage)
-- CORS allows `http://localhost:3000` (the Next.js dev server). Change `CORS_ORIGINS` in `app/__init__.py` for deployment.
+- CORS allows `http://localhost:3000` (the Next.js dev server). Change
+  `CORS_ORIGINS` in `app/__init__.py` for deployment.
 
-## Not done yet
-
-- **Database:** reads the model's parquet files instead of PostgreSQL (Arjun's schema).
-- **Daily refresh:** live data needs `model/src/update_data.py` + `train.py` each day, then a backend restart. A scheduled job would automate this.
+Tests continue to use local fixture data without a database. Non-test API
+startup requires `DATABASE_URL`.

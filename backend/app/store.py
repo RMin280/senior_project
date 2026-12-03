@@ -32,15 +32,24 @@ def _haversine_km(lat1, lon1, lat2, lon2):
 class DataStore:
     def __init__(self, data_dir: Path, model_path: Path, metrics_path: Path,
                  zip_path: Path, comparison_path: Path = None,
-                 comparison_preds_path: Path = None):
-        self.aqi = load_aqi(data_dir)
-        weather = pd.read_parquet(data_dir / "weather.parquet")
+                 comparison_preds_path: Path = None, database=None):
+        self.database = database
+        self.aqi = database.load_daily() if database else load_aqi(data_dir)
+        weather = (
+            database.load_weather() if database
+            else pd.read_parquet(data_dir / "weather.parquet")
+        )
         # Per-pollutant AQI by county and by monitor (AirNow, optional)
         an_county, an_sites = data_dir / "airnow_county.parquet", data_dir / "airnow_sites.parquet"
-        self.pollutants = pd.read_parquet(an_county) if an_county.exists() else None
-        self.sites = pd.read_parquet(an_sites) if an_sites.exists() else None
-        self.counties = pd.read_csv(data_dir / "counties.csv").set_index("county_code")
-        self.zips = pd.read_csv(zip_path, dtype={"zip": str}).set_index("zip")
+        self.pollutants = (
+            pd.read_parquet(an_county) if not database and an_county.exists() else None)
+        self.sites = pd.read_parquet(an_sites) if not database and an_sites.exists() else None
+        if database:
+            self.counties = database.load_counties().set_index("county_code")
+            self.zips = pd.DataFrame()
+        else:
+            self.counties = pd.read_csv(data_dir / "counties.csv").set_index("county_code")
+            self.zips = pd.read_csv(zip_path, dtype={"zip": str}).set_index("zip")
         self.metrics = json.loads(Path(metrics_path).read_text())
         bundle = load_model(model_path)
 
@@ -92,15 +101,23 @@ class DataStore:
 
     # ---------- queries ----------
     def has_county(self, code: int) -> bool:
+        if self.database:
+            return self.database.has_county(code)
         return code in self.counties.index
 
     def list_counties(self):
+        if self.database:
+            return self.database.list_counties()
         return [self._county_dict(c) for c in self.counties.index]
 
     def county(self, code: int):
+        if self.database:
+            return self.database.county(code)
         return self._county_dict(code)
 
     def history(self, code: int, start=None, end=None):
+        if self.database:
+            return self.database.history(code, start, end)
         h = self.aqi[self.aqi["county_code"] == code]
         end = pd.Timestamp(end) if end else h["date"].max()
         start = pd.Timestamp(start) if start else end - pd.Timedelta(days=365)
@@ -120,9 +137,14 @@ class DataStore:
 
     def lookup_zip(self, zip_code: str):
         """Zip -> its county. If that county has no active monitor, use the nearest one that does."""
-        if zip_code not in self.zips.index:
-            return None
-        z = self.zips.loc[zip_code]
+        if self.database:
+            z = self.database.zip(zip_code)
+            if z is None:
+                return None
+        else:
+            if zip_code not in self.zips.index:
+                return None
+            z = self.zips.loc[zip_code]
         home = int(z["county_code"])
         if home in self.forecasts:
             used, distance = home, 0.0
@@ -130,12 +152,15 @@ class DataStore:
             active = self.counties[self.counties["active"]]
             d = _haversine_km(z["lat"], z["lon"], active["lat"], active["lon"])
             used, distance = int(d.idxmin()), float(d.min())
+        county = self.county(used)
+        if county is None:
+            return None
         return {"zip": zip_code, "zip_lat": round(float(z["lat"]), 4),
                 "zip_lon": round(float(z["lon"]), 4), "home_county_code": home,
                 "home_county_name": z["county_name"],
                 "uses_nearest_county": used != home,
                 "distance_km": round(distance, 1),
-                "county": self._county_dict(used),
+                "county": county,
                 "forecast": self.forecasts.get(used)}
 
     def summary(self, code: int):
@@ -160,6 +185,8 @@ class DataStore:
 
     def pollutant_history(self, code: int, days: int = 30):
         """Daily AQI per pollutant (AirNow, 2021 on) for the last `days` days of data."""
+        if self.database:
+            return self.database.pollutant_history(code, days)
         if self.pollutants is None:
             return None
         p = self.pollutants[self.pollutants["county_code"] == code].sort_values("date")
@@ -179,6 +206,8 @@ class DataStore:
 
     def map_points(self):
         """Every monitor's AQI on the newest AirNow day (worst pollutant at that site)."""
+        if self.database:
+            return self.database.map_points()
         if self.sites is None:
             return None
         day = self.sites["date"].max()
