@@ -20,7 +20,7 @@ export function ZipSearch() {
   return (
     <form
       onSubmit={handleSubmit}
-      className="mt-10 flex h-16 w-full max-w-md items-center rounded-full border border-input bg-white shadow-raised"
+      className="material material-field mt-10 flex h-16 w-full max-w-md items-center rounded-full"
     >
       <MapPinIcon
         size={20}

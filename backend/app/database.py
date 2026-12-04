@@ -1,26 +1,47 @@
 """PostgreSQL access for stored and realtime air-quality data."""
-from datetime import date, datetime
+import atexit
+from datetime import date, datetime, timedelta
 
 import pandas as pd
 import psycopg
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 from config import aqi_category
+
+from .aqi import CENTRAL, daily_aqi, pollutant_name
+
+# aqi_metrics holds one AQI per county per day: EPA/AirNow monitor values through
+# Nov 2026, then the daily AQI computed from Google's hourly readings
+# (sync_google_air_quality.py, app.aqi.daily_aqi). Google owns the days from LIVE_SINCE
+# on and may rewrite them; on earlier days it only fills days the monitors missed.
+LIVE_SINCE = date(2026, 12, 3)
 
 
 class AirQualityDatabase:
     def __init__(self, database_url):
         if not database_url:
             raise RuntimeError("DATABASE_URL is required for the air-quality API")
-        self.database_url = database_url
+        # Reuse connections: a new TLS connection to Supabase costs ~220ms, more
+        # than most queries. Opened on first use, so tests can stub connect().
+        self.pool = ConnectionPool(
+            database_url,
+            open=False,
+            min_size=1,
+            max_size=8,
+            kwargs={"row_factory": dict_row, "sslmode": "require", "connect_timeout": 10},
+            # The pooler can drop idle connections. Retire them after 2 idle minutes
+            # rather than checking each one before use, which cost a round trip
+            # (~40ms) on every query.
+            max_idle=120,
+            max_lifetime=600,
+        )
+        # Close before shutdown; the pool can't join its threads once Python is finalizing
+        atexit.register(self.pool.close)
 
     def connect(self):
-        return psycopg.connect(
-            self.database_url,
-            row_factory=dict_row,
-            sslmode="require",
-            connect_timeout=10,
-        )
+        self.pool.open()  # no-op once open
+        return self.pool.connection()
 
     def load_daily(self):
         with self.connect() as conn, conn.cursor() as cur:
@@ -65,33 +86,11 @@ class AirQualityDatabase:
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
                 f"""SELECT c.county_code, c.county_name, c.lat, c."long" AS lon,
-                       CASE WHEN r.observed_at IS NOT NULL
-                                 AND (d.date IS NULL OR r.observed_at::date >= d.date)
-                            THEN r.observed_at::date ELSE d.date END AS latest_date,
-                       CASE WHEN r.observed_at IS NOT NULL
-                                 AND (d.date IS NULL OR r.observed_at::date >= d.date)
-                            THEN r.aqi ELSE d.aqi END AS latest_aqi,
-                       CASE WHEN r.observed_at IS NOT NULL
-                                 AND (d.date IS NULL OR r.observed_at::date >= d.date)
-                            THEN r.category ELSE d.category END AS latest_category,
-                           (r.observed_at IS NOT NULL OR d.date >= CURRENT_DATE - 60)
-                               AS has_forecast
+                           d.date AS latest_date, d.aqi AS latest_aqi,
+                           COALESCE(d.date >= CURRENT_DATE - 60, FALSE) AS has_forecast
                     FROM "Counties" c
                     LEFT JOIN LATERAL (
-                        SELECT observed_at, aqi, category
-                        FROM google_realtime_readings
-                        WHERE county_code = c.county_code
-                          AND observed_at >= NOW() - INTERVAL '36 hours'
-                        ORDER BY observed_at DESC LIMIT 1
-                    ) r ON TRUE
-                    LEFT JOIN LATERAL (
-                        SELECT date, aqi, CASE
-                            WHEN aqi <= 50 THEN 'Good'
-                            WHEN aqi <= 100 THEN 'Moderate'
-                            WHEN aqi <= 150 THEN 'Unhealthy for Sensitive Groups'
-                            WHEN aqi <= 200 THEN 'Unhealthy'
-                            WHEN aqi <= 300 THEN 'Very Unhealthy'
-                            ELSE 'Hazardous' END AS category
+                        SELECT date, aqi
                         FROM aqi_metrics
                         WHERE county_code = c.county_code
                         ORDER BY date DESC LIMIT 1
@@ -115,7 +114,8 @@ class AirQualityDatabase:
             "lon": round(float(row["lon"]), 4),
             "latest_date": latest_date,
             "latest_aqi": int(row["latest_aqi"]) if row["latest_aqi"] is not None else None,
-            "latest_category": row["latest_category"],
+            "latest_category": (aqi_category(row["latest_aqi"])
+                                if row["latest_aqi"] is not None else None),
             "has_forecast": bool(row["has_forecast"]),
         }
 
@@ -132,33 +132,15 @@ class AirQualityDatabase:
     def history(self, code, start=None, end=None):
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
-                """WITH readings AS (
-                       SELECT date, aqi, defining_parameter AS driver,
-                              FALSE AS is_realtime, NULL::timestamptz AS observed_at
+                """WITH days AS (
+                       SELECT date, aqi, defining_parameter AS driver
                        FROM aqi_metrics WHERE county_code = %s
-                       UNION ALL
-                       SELECT date, aqi, dominant_pollutant, TRUE, observed_at
-                       FROM (
-                           SELECT (observed_at AT TIME ZONE 'UTC')::date AS date,
-                                  aqi, dominant_pollutant, observed_at,
-                                  ROW_NUMBER() OVER (
-                                      PARTITION BY (observed_at AT TIME ZONE 'UTC')::date
-                                      ORDER BY observed_at DESC
-                                  ) AS day_rank
-                           FROM google_realtime_readings
-                           WHERE county_code = %s
-                       ) AS realtime_by_day
-                       WHERE day_rank = 1
-                   ), deduplicated AS (
-                       SELECT DISTINCT ON (date) date, aqi, driver
-                       FROM readings
-                       ORDER BY date, is_realtime DESC, observed_at DESC NULLS LAST
                    )
-                   SELECT date, aqi, driver FROM deduplicated
-                   WHERE date >= COALESCE(%s::date, (SELECT MAX(date) FROM deduplicated) - 365)
-                     AND date <= COALESCE(%s::date, (SELECT MAX(date) FROM deduplicated))
+                   SELECT date, aqi, driver FROM days
+                   WHERE date >= COALESCE(%s::date, (SELECT MAX(date) FROM days) - 365)
+                     AND date <= COALESCE(%s::date, (SELECT MAX(date) FROM days))
                    ORDER BY date""",
-                (code, code, start, end),
+                (code, start, end),
             )
             rows = cur.fetchall()
         last_day = rows[-1]["date"] if rows else None
@@ -172,12 +154,16 @@ class AirQualityDatabase:
             "end": end_day.strftime("%Y-%m-%d"),
             "points": [
                 {"date": row["date"].strftime("%Y-%m-%d"), "aqi": int(row["aqi"]),
-                 "category": aqi_category(row["aqi"]), "driver": row["driver"]}
+                 "category": aqi_category(row["aqi"]),
+                 "driver": pollutant_name(row["driver"])}
                 for row in rows
             ],
         }
 
     def pollutant_history(self, code, days):
+        """Daily AQI per pollutant for the last `days` days: the county's EPA monitors
+        (AirNow) where it has them, and estimates from Google's hourly readings
+        (app.aqi.daily_aqi) for every other day."""
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
                 """SELECT date, pollutant, aqi
@@ -188,24 +174,57 @@ class AirQualityDatabase:
                    ORDER BY date, pollutant""",
                 (code, code, days),
             )
-            rows = cur.fetchall()
+            monitors = cur.fetchall()
+            # Extra 8 hours so the first day's 8-hour ozone windows are complete
+            cur.execute(
+                """SELECT observed_at, aqi, dominant_pollutant, pollutants
+                   FROM google_realtime_readings
+                   WHERE county_code = %s
+                     AND observed_at >= NOW() - make_interval(days => %s, hours => 8)
+                   ORDER BY observed_at""",
+                (code, days),
+            )
+            estimated = daily_aqi(cur.fetchall())
+
+        by_name = {}
+        for row in monitors:
+            by_name.setdefault(row["pollutant"], {})[row["date"]] = int(row["aqi"])
+        # Measured days win; Google fills the days the monitors don't have
+        measured = {row["date"] for row in monitors}
+        estimated = {d: v for d, v in estimated.items() if d not in measured}
+        for day, found in estimated.items():
+            for name, aqi in found["pollutants"].items():
+                by_name.setdefault(name, {})[day] = aqi
+        newest = max((d for points in by_name.values() for d in points), default=None)
         series, latest = {}, {}
-        for row in rows:
-            point = {"date": row["date"].strftime("%Y-%m-%d"), "aqi": int(row["aqi"])}
-            series.setdefault(row["pollutant"], []).append(point)
-            latest[row["pollutant"]] = point
-        return {"county_code": code, "pollutants": series, "latest": latest}
+        for name, points in by_name.items():
+            kept = [{"date": d.strftime("%Y-%m-%d"), "aqi": aqi}
+                    for d, aqi in sorted(points.items())
+                    if (newest - d).days < days]
+            if kept:
+                series[name] = kept
+                latest[name] = kept[-1]
+        return {
+            "county_code": code,
+            "pollutants": series,
+            "latest": latest,
+            # The first day estimated from Google rather than measured by monitors
+            "estimated_from": (min(estimated).strftime("%Y-%m-%d")
+                               if estimated else None),
+            # The pollutant setting the newest day's AQI, when that day is Google's
+            "main": estimated[newest]["main"] if newest in estimated else None,
+        }
 
     def map_points(self):
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
                 """SELECT DISTINCT ON (c.county_code)
-                           c.county_name, c.lat, c."long" AS lon, r.observed_at,
-                           r.aqi, r.dominant_pollutant, c.county_code
-                   FROM google_realtime_readings r
+                           c.county_name, c.lat, c."long" AS lon, d.date,
+                           d.aqi, d.defining_parameter AS dominant_pollutant, c.county_code
+                   FROM aqi_metrics d
                    JOIN "Counties" c USING (county_code)
-                   WHERE r.observed_at >= NOW() - INTERVAL '36 hours'
-                   ORDER BY c.county_code, r.observed_at DESC"""
+                   WHERE d.date >= CURRENT_DATE - 2
+                   ORDER BY c.county_code, d.date DESC"""
             )
             rows = cur.fetchall()
             if not rows:
@@ -219,7 +238,7 @@ class AirQualityDatabase:
                 rows = cur.fetchall()
         if not rows:
             return None
-        latest = max(row.get("observed_at") or row.get("date") for row in rows)
+        latest = max(row["date"] for row in rows)
         return {
             "date": latest.strftime("%Y-%m-%d"),
             "sites": [
@@ -228,7 +247,8 @@ class AirQualityDatabase:
                     "lat": round(float(row["lat"]), 4),
                     "lon": round(float(row["lon"]), 4),
                     "aqi": int(row["aqi"]),
-                    "pollutant": row.get("dominant_pollutant") or row.get("pollutant") or "",
+                    "pollutant": pollutant_name(
+                        row.get("dominant_pollutant") or row.get("pollutant") or ""),
                     "county_code": int(row["county_code"]),
                 }
                 for row in rows
@@ -244,55 +264,90 @@ class AirQualityDatabase:
             )
             return cur.fetchone()
 
-    def insert_realtime_if_new(self, reading):
+    def latest_reading_times(self):
+        """{county_code: newest stored Google hour}."""
         with self.connect() as conn, conn.cursor() as cur:
-            cur.execute(
-                'SELECT county_code FROM "Counties" WHERE county_code = %s FOR UPDATE',
-                (reading["county_code"],),
-            )
-            cur.execute(
+            cur.execute("""SELECT county_code, MAX(observed_at) AS latest
+                           FROM google_realtime_readings GROUP BY county_code""")
+            return {int(r["county_code"]): r["latest"] for r in cur.fetchall()}
+
+    def save_hours(self, readings):
+        """Insert Google hourly readings; a re-fetched hour replaces the stored one."""
+        if not readings:
+            return
+        Jsonb = psycopg.types.json.Jsonb
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.executemany(
                 """INSERT INTO google_realtime_readings
                        (county_code, observed_at, aqi, category, dominant_pollutant,
                         indexes, pollutants)
-                   SELECT %s, %s, %s, %s, %s, %s, %s
-                   WHERE NOT EXISTS (
-                       SELECT 1 FROM google_realtime_readings
-                       WHERE county_code = %s AND observed_at >= %s
-                   )
-                   ON CONFLICT (county_code, observed_at) DO NOTHING
-                   RETURNING county_code""",
-                (
-                    reading["county_code"], reading["observed_at"], reading["aqi"],
-                    reading["category"], reading["dominant_pollutant"],
-                    psycopg.types.json.Jsonb(reading["indexes"]),
-                    psycopg.types.json.Jsonb(reading["pollutants"]),
-                    reading["county_code"], reading["observed_at"],
-                ),
+                   VALUES (%s, %s, %s, %s, %s, %s, %s)
+                   ON CONFLICT (county_code, observed_at) DO UPDATE SET
+                       aqi = EXCLUDED.aqi,
+                       category = EXCLUDED.category,
+                       dominant_pollutant = EXCLUDED.dominant_pollutant,
+                       indexes = EXCLUDED.indexes,
+                       pollutants = EXCLUDED.pollutants""",
+                [(r["county_code"], r["observed_at"], r["aqi"], r["category"],
+                  r["dominant_pollutant"], Jsonb(r["indexes"]), Jsonb(r["pollutants"]))
+                 for r in readings],
             )
-            inserted = cur.fetchone() is not None
-            if not inserted:
-                return False
 
+    def hours_from(self, first_day):
+        """Every stored Google hour from 8 hours before `first_day` (Central) on, by county."""
+        start = datetime.combine(first_day, datetime.min.time(), CENTRAL) - timedelta(hours=8)
+        with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
+                """SELECT county_code, observed_at, aqi, dominant_pollutant, pollutants
+                   FROM google_realtime_readings
+                   WHERE observed_at >= %s ORDER BY county_code, observed_at""",
+                (start,),
+            )
+            by_county = {}
+            for row in cur.fetchall():
+                by_county.setdefault(int(row["county_code"]), []).append(row)
+            return by_county
+
+    def save_daily(self, days):
+        """Write daily AQI rows (county_code, date, aqi, main pollutant). Days from
+        LIVE_SINCE on are replaced; earlier days are only added where none exists, so
+        monitor values are never overwritten."""
+        if not days:
+            return
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.executemany(
                 """INSERT INTO aqi_metrics
                        (county_name, county_code, date, aqi, category, defining_parameter)
-                   SELECT c.county_name, %s,
-                          (%s::timestamptz AT TIME ZONE 'UTC')::date,
-                          %s, %s, %s
-                   FROM "Counties" c
-                   WHERE c.county_code = %s
-                     AND (%s::timestamptz AT TIME ZONE 'UTC')::date
-                         >= (NOW() AT TIME ZONE 'UTC')::date
+                   SELECT c.county_name, c.county_code, %s, %s, %s, %s
+                   FROM "Counties" c WHERE c.county_code = %s
                    ON CONFLICT (county_code, date) DO UPDATE SET
-                       county_name = EXCLUDED.county_name,
                        aqi = EXCLUDED.aqi,
                        category = EXCLUDED.category,
                        defining_parameter = EXCLUDED.defining_parameter
-                   WHERE EXCLUDED.date >= (NOW() AT TIME ZONE 'UTC')::date""",
-                (
-                    reading["county_code"], reading["observed_at"], reading["aqi"],
-                    reading["category"], reading["dominant_pollutant"],
-                    reading["county_code"], reading["observed_at"],
-                ),
+                   WHERE EXCLUDED.date >= %s""",
+                [(day, aqi, aqi_category(aqi), main, code, LIVE_SINCE)
+                 for code, day, aqi, main in days],
             )
-            return True
+
+    def save_weather(self, frame):
+        """Upsert daily weather rows (county_code, date and config.WEATHER_VARS)."""
+        if frame.empty:
+            return
+        cols = ["temperature_2m_max", "temperature_2m_min", "precipitation_sum",
+                "wind_speed_10m_max", "wind_direction_10m_dominant",
+                "relative_humidity_2m_mean"]
+        updates = ", ".join(f"{c} = EXCLUDED.{c}" for c in cols)
+        rows = [
+            (int(r.county_code), r.date, *[None if pd.isna(getattr(r, c)) else (
+                int(round(getattr(r, c))) if c in ("wind_direction_10m_dominant",
+                                                   "relative_humidity_2m_mean")
+                else float(getattr(r, c))) for c in cols])
+            for r in frame.itertuples(index=False)
+        ]
+        with self.connect() as conn, conn.cursor() as cur:
+            cur.executemany(
+                f"""INSERT INTO weather_metrics (county_code, "time", {", ".join(cols)})
+                    VALUES (%s, %s, {", ".join(["%s"] * len(cols))})
+                    ON CONFLICT (county_code, "time") DO UPDATE SET {updates}""",
+                rows,
+            )

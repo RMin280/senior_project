@@ -1,0 +1,151 @@
+{
+  "test": [
+    "2024-01-01",
+    "2026-11-04"
+  ],
+  "n_test": 44075,
+  "base": {
+    "mae": 8.324215779975841,
+    "accuracy": 0.8177878615995462
+  },
+  "by_distance_from_line": [
+    {
+      "band": "0-5",
+      "share_of_days": 0.19850255246738513,
+      "accuracy": 0.575037147102526
+    },
+    {
+      "band": "5-10",
+      "share_of_days": 0.2071469086783891,
+      "accuracy": 0.7573932092004381
+    },
+    {
+      "band": "10-20",
+      "share_of_days": 0.3402836074872377,
+      "accuracy": 0.8933857847713028
+    },
+    {
+      "band": "20-+",
+      "share_of_days": 0.2540669313669881,
+      "accuracy": 0.9554384711555635
+    }
+  ],
+  "share_of_misses_within_10_of_a_line": 0.7387622961026025,
+  "ceiling_same_error_size": 0.8584753261486104,
+  "accuracy_if_mae_6": 0.8918638684061259,
+  "accuracy_if_mae_4": 0.9250368689733408,
+  "accuracy_if_mae_2": 0.9603199092456041,
+  "with_upwind": {
+    "mae": 8.283719328610749,
+    "accuracy": 0.819149177538287,
+    "upwind_feature_rank": {
+      "upwind_aqi_today": 20,
+      "upwind_aqi_tmrw_wind": 10,
+      "upwind_minus_local": 19
+    }
+  },
+  "walk_forward": [
+    {
+      "quarter": "2024Q1",
+      "n": 3906,
+      "mae": 6.781343018509231,
+      "accuracy": 0.8499743983614951,
+      "persistence_accuracy": 0.8017712946079708
+    },
+    {
+      "quarter": "2024Q2",
+      "n": 3902,
+      "mae": 10.30598036616271,
+      "accuracy": 0.7865197334700154,
+      "persistence_accuracy": 0.7247058823529412
+    },
+    {
+      "quarter": "2024Q3",
+      "n": 3946,
+      "mae": 9.826678756800444,
+      "accuracy": 0.7762290927521541,
+      "persistence_accuracy": 0.7385892116182573
+    },
+    {
+      "quarter": "2024Q4",
+      "n": 3968,
+      "mae": 7.195299957570323,
+      "accuracy": 0.8462701612903226,
+      "persistence_accuracy": 0.7873754152823921
+    },
+    {
+      "quarter": "2025Q1",
+      "n": 3919,
+      "mae": 9.587853259214667,
+      "accuracy": 0.8282725184996172,
+      "persistence_accuracy": 0.7736582836401348
+    },
+    {
+      "quarter": "2025Q2",
+      "n": 3889,
+      "mae": 8.808769986986093,
+      "accuracy": 0.8220622267935201,
+      "persistence_accuracy": 0.7690700104493208
+    },
+    {
+      "quarter": "2025Q3",
+      "n": 3887,
+      "mae": 8.53685543723382,
+      "accuracy": 0.790069462310265,
+      "persistence_accuracy": 0.7578206465067779
+    },
+    {
+      "quarter": "2025Q4",
+      "n": 3856,
+      "mae": 6.6916724944563954,
+      "accuracy": 0.8464730290456431,
+      "persistence_accuracy": 0.808355091383812
+    },
+    {
+      "quarter": "2026Q1",
+      "n": 3602,
+      "mae": 7.044460689273861,
+      "accuracy": 0.8334258745141588,
+      "persistence_accuracy": 0.7927068723702665
+    },
+    {
+      "quarter": "2026Q2",
+      "n": 4001,
+      "mae": 8.235346706559737,
+      "accuracy": 0.815296175956011,
+      "persistence_accuracy": 0.7472165991902834
+    },
+    {
+      "quarter": "2026Q3",
+      "n": 3791,
+      "mae": 8.20193043430167,
+      "accuracy": 0.8011078871010288,
+      "persistence_accuracy": 0.7691074291822555
+    },
+    {
+      "quarter": "2026Q4",
+      "n": 1408,
+      "mae": 7.734227870622479,
+      "accuracy": 0.8444602272727273,
+      "persistence_accuracy": 0.7985611510791367
+    }
+  ],
+  "by_season": {
+    "Winter": {
+      "accuracy": 0.8599570899161303,
+      "mae": 6.733047962056441
+    },
+    "Spring": {
+      "accuracy": 0.7997618237495747,
+      "mae": 9.633757712450851
+    },
+    "Summer": {
+      "accuracy": 0.7967805127331573,
+      "mae": 8.770620488018318
+    },
+    "Fall": {
+      "accuracy": 0.8203215807826424,
+      "mae": 7.905736718530916
+    }
+  }
+}

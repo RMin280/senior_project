@@ -5,9 +5,9 @@
 @custom-variant dark (&:is(.dark *));
 
 @theme inline {
-  --font-sans: var(--font-jetbrains-mono);
+  --font-sans: var(--font-geist);
   --font-mono: var(--font-jetbrains-mono);
-  --font-heading: var(--font-jetbrains-mono);
+  --font-heading: var(--font-geist);
   --font-display: var(--font-geist);
 
   --color-background: var(--background);
@@ -120,8 +120,13 @@
   * {
     @apply border-border outline-ring/50;
   }
+  /* Geist everywhere, as in the dashboard's Sylphio design */
   html {
-    @apply font-mono;
+    @apply font-sans;
+    /* The browser's own parts in the palette: form controls, the caret, scrollbars */
+    accent-color: var(--primary);
+    caret-color: var(--primary);
+    scrollbar-color: var(--input) transparent;
   }
   body {
     @apply bg-background text-foreground;
@@ -132,42 +137,157 @@
   }
 }
 
-/* The framed "sky" behind the landing hero: deeper green at the top, fading lighter toward the bottom. */
-.sky-panel {
-  background:
-    radial-gradient(90% 60% at 50% 0%, #c6e2cf 0%, transparent 70%),
-    radial-gradient(70% 45% at 50% 100%, #dcefe2 0%, transparent 75%),
-    linear-gradient(180deg, #ddeee3 0%, #eef6f0 55%, #f3f8f4 100%);
+/* The page's sky, behind every page: the air's own color (--atmo: a category's fill,
+   Sylph green by default) washed across the top, blooming at both corners and fading
+   down to a faint tint, so no page sits on plain white. The dashboard sets --atmo to
+   its forecast's category. */
+.atmosphere {
+  --atmo: var(--aqi-good);
+  background-color: var(--background);
+  background-image:
+    radial-gradient(
+      60% 42rem at 6% -6rem,
+      color-mix(in oklab, var(--atmo) 34%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      48% 36rem at 96% -2rem,
+      color-mix(in oklab, var(--atmo) 22%, transparent),
+      transparent
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--atmo) 22%, var(--background)) 0,
+      color-mix(in oklab, var(--atmo) 10%, var(--background)) 44rem,
+      color-mix(in oklab, var(--atmo) 5%, var(--background)) 100%
+    );
 }
 
-/* Searched ZIP pin on the map (features/map) */
-.map-pin {
-  position: relative;
-  width: 30px;
-  height: 40px;
-  filter: drop-shadow(0 3px 6px rgb(16 32 26 / 0.25));
+/* Frosted glass, the one surface material: panels, the reading card, the nav and the
+   searches float on the sky (or the map) and let its color through. Unlayered so it
+   wins over a component's own background; solid white for readers who ask for less
+   transparency. */
+.material {
+  background-color: rgb(255 255 255 / 0.7);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  backdrop-filter: blur(24px) saturate(1.6);
+  border: 1px solid rgb(255 255 255 / 0.8);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.9),
+    0 1px 2px rgb(16 32 26 / 0.05),
+    0 18px 44px -16px rgb(16 32 26 / 0.2);
 }
-.map-pin span {
+/* A field made of the material keeps an edge you can see. */
+.material-field {
+  border-color: var(--input);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .material {
+    background-color: var(--card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}
+
+/* Map markers (features/map), each a zero-size box centered on a dot: the pulsing ring
+   around the dot the side panel shows, and its label above it (the ZIP, or the county) */
+.home-marker {
+  position: relative;
+}
+.home-pulse {
   position: absolute;
-  top: 42px;
-  left: 50%;
+  left: -16px;
+  top: -16px;
+  width: 32px;
+  height: 32px;
+  border: 3px solid #10201a;
+  border-radius: 999px;
+  animation: home-pulse 1.8s ease-out infinite;
+}
+@keyframes home-pulse {
+  from {
+    transform: scale(0.9);
+    opacity: 0.7;
+  }
+  to {
+    transform: scale(2);
+    opacity: 0;
+  }
+}
+@media (prefers-reduced-motion: reduce) {
+  .home-pulse {
+    animation: none;
+    transform: scale(1.35);
+    opacity: 0.45;
+  }
+}
+/* Over the ZIP itself, when its county has no dot */
+.home-marker.small .home-label {
+  bottom: 12px;
+}
+/* A map dot with keyboard focus (class doubled to beat leaflet.css) */
+.leaflet-interactive.leaflet-interactive:focus-visible {
+  outline: 2px solid #2f7d57;
+  outline-offset: 3px;
+}
+/* The ZIP above its dot: brand-filled with a white ring, so it reads over any tile or haze color */
+.home-label {
+  position: absolute;
+  bottom: 22px;
+  left: 0;
   transform: translateX(-50%);
   /* The font leaves more room below the digits (for descenders) than above them,
-     so even padding makes the ZIP look high. Nudge it down half a pixel... */
-  padding: 2.5px 8px 1.5px;
+     so even padding makes the ZIP look high. Nudge it down a pixel... */
+  padding: 5px 11px 4px;
   border-radius: 999px;
-  background: #ffffff;
-  color: #2f7d57;
+  background: #2f7d57;
+  color: #ffffff;
   font:
-    600 12px/1.4 var(--font-jetbrains-mono),
-    monospace;
+    600 15px/1.2 var(--font-geist),
+    system-ui,
+    sans-serif;
+  letter-spacing: 0.03em;
+  font-variant-numeric: tabular-nums;
   white-space: nowrap;
-  box-shadow: 0 2px 8px rgb(16 32 26 / 0.15);
+  box-shadow:
+    0 0 0 2px #ffffff,
+    0 3px 10px rgb(16 32 26 / 0.28);
 }
 /* ...or, where supported, trim the text box to the digits and pad evenly */
 @supports (text-box: trim-both cap alphabetic) {
-  .map-pin span {
-    padding: 6px 8px;
+  .home-label {
+    padding: 7px 11px;
     text-box: trim-both cap alphabetic;
+  }
+}
+
+/* Leaflet sets Helvetica/Arial on everything it draws (tooltips, attribution); use the app's face.
+   Doubled class to beat leaflet.css, which loads after this file. */
+.leaflet-container.leaflet-container {
+  font-family: var(--font-geist), system-ui, sans-serif;
+}
+.leaflet-tooltip {
+  padding: 6px 10px;
+  border: 0;
+  border-radius: 8px;
+  font-size: 13px;
+  line-height: 1.4;
+  color: #10201a;
+  box-shadow:
+    0 1px 2px rgb(16 32 26 / 0.1),
+    0 4px 14px rgb(16 32 26 / 0.16);
+}
+
+/* The one moving moment on a map: the AQI colors settle onto Texas as it loads, from a
+   soft blur to sharp. It ends at the overlay's own opacity, which Leaflet sets inline. */
+@media (prefers-reduced-motion: no-preference) {
+  .aqi-haze {
+    animation: aqi-haze-in 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+@keyframes aqi-haze-in {
+  from {
+    opacity: 0;
+    filter: blur(12px) saturate(0.6);
   }
 }

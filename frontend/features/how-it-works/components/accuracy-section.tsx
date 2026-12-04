@@ -25,7 +25,7 @@ export async function AccuracySection() {
   ])
 
   return (
-    <Section id="accuracy" band title={TITLE} description={DESCRIPTION}>
+    <Section id="accuracy" title={TITLE} description={DESCRIPTION}>
       {model ? (
         <Headline model={model} />
       ) : (
@@ -43,18 +43,19 @@ export async function AccuracySection() {
 /** Shown while the numbers load. */
 export function AccuracySkeleton() {
   return (
-    <Section id="accuracy" band title={TITLE} description={DESCRIPTION}>
-      <div className="mt-8 grid gap-4 sm:grid-cols-3">
-        {[0, 1, 2].map((i) => (
-          <Skeleton key={i} className="h-32 rounded-2xl" />
-        ))}
+    <Section id="accuracy" title={TITLE} description={DESCRIPTION}>
+      <div className="mt-10 flex max-w-3xl flex-col gap-3">
+        <Skeleton className="h-8 w-full rounded-lg" />
+        <Skeleton className="h-8 w-11/12 rounded-lg" />
+        <Skeleton className="h-8 w-2/3 rounded-lg" />
       </div>
-      <Skeleton className="mt-14 h-80 rounded-2xl" />
+      <Skeleton className="mt-16 h-80 rounded-2xl" />
     </Section>
   )
 }
 
-/* Three headline numbers */
+/* The three headline numbers, said as one sentence: each number in ink and weight,
+   the words around it quieter, so it reads as a claim and scans as data */
 function Headline({ model }: { model: ModelInfo }) {
   const ours = model.results[model.model]
   if (!ours) return null
@@ -64,38 +65,26 @@ function Headline({ model }: { model: ModelInfo }) {
     .sort((a, b) => a[1].mae - b[1].mae)
   const baselineName = baseline?.[0].match(/\((.+)\)/)?.[1] ?? baseline?.[0]
   const [start, end] = model.test_period
-  const stats = [
-    {
-      value: `±${Math.round(model.overall_expected_error)}`,
-      label: "AQI points off on a typical day",
-    },
-    {
-      value: percent(ours.category_accuracy),
-      label: "of days in the right AQI category",
-    },
-    {
-      value: percent(model.mae_improvement_vs_best_baseline),
-      label: `smaller misses than the simple guess “${baselineName}”`,
-    },
-  ]
+  const strong = "font-medium text-foreground tabular-nums"
 
   return (
     <>
-      <dl className="mt-8 grid gap-4 sm:grid-cols-3">
-        {stats.map((stat) => (
-          <div
-            key={stat.label}
-            className="flex flex-col gap-2 rounded-2xl bg-sky p-6"
-          >
-            <dt className="text-sm text-muted-foreground">{stat.label}</dt>
-            {/* Number first on screen; label first for screen readers */}
-            <dd className="order-first font-display text-5xl leading-none font-light tracking-tighter tabular-nums">
-              {stat.value}
-            </dd>
-          </div>
-        ))}
-      </dl>
-      <p className="mt-4 text-sm text-muted-foreground">
+      <p className="mt-10 max-w-3xl text-2xl leading-snug font-light tracking-[-0.015em] text-pretty text-muted-foreground sm:text-[1.75rem]">
+        On a typical day our forecast lands within{" "}
+        <strong className={strong}>
+          ±{Math.round(model.overall_expected_error)} AQI points
+        </strong>
+        . It names the right category on{" "}
+        <strong className={strong}>
+          {percent(ours.category_accuracy)} of days
+        </strong>
+        , and its misses are{" "}
+        <strong className={strong}>
+          {percent(model.mae_improvement_vs_best_baseline)} smaller
+        </strong>{" "}
+        than the simple guess &ldquo;{baselineName}&rdquo;.
+      </p>
+      <p className="mt-5 text-sm text-muted-foreground">
         Measured on {ours.n.toLocaleString("en-US")} days of county readings,{" "}
         {monthYear(start)} to {monthYear(end)}.
       </p>
@@ -115,8 +104,8 @@ function Comparison({
   const longest = Math.max(...models.map((m) => m.mae))
 
   return (
-    <div className="mt-14">
-      <h3 className="font-display text-lg font-medium">
+    <div className="mt-16">
+      <h3 className="text-xl font-medium">
         We tried {models.length} kinds of models
       </h3>
       <p className="mt-1 text-sm text-muted-foreground">
