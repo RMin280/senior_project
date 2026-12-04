@@ -1,11 +1,13 @@
-"""Per-pollutant AQI from Google's hourly concentrations.
+"""Per-pollutant and daily AQI from Google's hourly concentrations.
 
 EPA's AQI formula per pollutant (40 CFR 58 Appendix G; PM2.5 as revised in 2024): find
 the concentration's band and interpolate the index linearly within it.
 """
 import math
 from collections import Counter, defaultdict
+from datetime import timedelta
 from statistics import mean
+from zoneinfo import ZoneInfo
 
 # Google's pollutant codes, as the EPA data (and the pages) name them
 POLLUTANT_NAMES = {"pm25": "PM2.5", "pm10": "PM10", "o3": "Ozone", "no2": "NO2",
@@ -50,44 +52,79 @@ def pollutant_aqi(code, concentration):
     return AQI_BANDS[len(table) - 1][1]
 
 
-def daily_pollutant_aqi(hours):
-    """{date: {"main": name, "aqi": {pollutant name: AQI}}} from one county's hourly
-    Google readings (rows with date, aqi, dominant_pollutant, pollutants). "main" is the
-    pollutant Google names as setting the day's AQI (most often across its hours).
+# How EPA turns each pollutant's hourly readings into a daily value: the window it
+# averages over (hours) and whether the day takes that window's mean or its highest value.
+DAILY_RULES = {"pm25": (24, "mean"), "pm10": (24, "mean"), "o3": (8, "max"),
+               "co": (8, "max"), "no2": (1, "max"), "so2": (1, "max")}
+CENTRAL = ZoneInfo("America/Chicago")
 
-    Each pollutant's AQI comes from its average concentration that day. Google's own
-    index averages over longer periods than one hour, so a single hour's spike can score
-    far above it; since the overall AQI is the highest pollutant's, the day's main
-    pollutant takes the day's overall AQI and no other pollutant goes above it. That keeps
-    the pollutants in line with the reading the page leads with.
+
+def local_day(moment):
+    """The Texas (Central) calendar day an hour belongs to. El Paso's hour off is ignored."""
+    return moment.astimezone(CENTRAL).date()
+
+
+def _concentrations(hour):
+    found = {}
+    for p in hour.get("pollutants") or []:
+        amount = p.get("concentration") or {}
+        value = amount.get("value")
+        if value is None or p.get("code") not in DAILY_RULES:
+            continue
+        if p["code"] == "co" and amount.get("units") == "PARTS_PER_BILLION":
+            value /= 1000  # EPA's CO bands are in ppm
+        found[p["code"]] = value
+    return found
+
+
+def daily_aqi(hours):
+    """{date: {"aqi", "main", "pollutants": {name: AQI}, "hours"}} from one county's hourly Google
+    readings (rows with observed_at, aqi, dominant_pollutant, pollutants).
+
+    Computed the way EPA computes the daily AQI the model was trained on: PM2.5 and PM10
+    from the day's 24-hour average concentration, ozone and CO from the highest 8-hour
+    average, NO2 and SO2 from the highest hour; the day's AQI is the highest of those and
+    "main" is the pollutant behind it. Days are Central-time calendar days; 8-hour windows
+    may start the evening before, so pass those hours too (days with fewer than 6 hours
+    in a window just skip that window). A day with no concentrations falls back to the
+    average of Google's hourly index.
     """
+    by_time = {h["observed_at"]: h for h in hours}
+    conc = {t: _concentrations(h) for t, h in by_time.items()}
     by_day = defaultdict(list)
-    for hour in hours:
-        by_day[hour["date"]].append(hour)
+    for t in sorted(by_time):
+        by_day[local_day(t)].append(t)
 
     days = {}
-    for day, readings in by_day.items():
-        overall = round(mean(r["aqi"] for r in readings))
-        mains = [pollutant_name(r["dominant_pollutant"]) for r in readings
-                 if r["dominant_pollutant"]]
-        main = Counter(mains).most_common(1)[0][0] if mains else None
-        concentrations = defaultdict(list)
-        for r in readings:
-            for p in r["pollutants"] or []:
-                amount = p.get("concentration") or {}
-                value = amount.get("value")
-                if value is None:
-                    continue
-                if p.get("code") == "co" and amount.get("units") == "PARTS_PER_BILLION":
-                    value /= 1000  # EPA's CO bands are in ppm
-                concentrations[p.get("code")].append(value)
+    for day, times in by_day.items():
         values = {}
-        for code, found in concentrations.items():
-            aqi = pollutant_aqi(code, mean(found))
-            if aqi is None:
-                continue
-            name = pollutant_name(code)
-            values[name] = overall if name == main else min(aqi, overall)
+        for code, (window, how) in DAILY_RULES.items():
+            if window == 24:
+                found = [conc[t][code] for t in times if code in conc[t]]
+                daily = mean(found) if found else None
+            else:
+                averages = []
+                for t in times:
+                    span = [conc.get(t - timedelta(hours=k), {}).get(code)
+                            for k in range(window)]
+                    span = [v for v in span if v is not None]
+                    if span and len(span) >= math.ceil(window * 0.75):
+                        averages.append(mean(span))
+                daily = max(averages) if averages else None
+            aqi = pollutant_aqi(code, daily)
+            if aqi is not None:
+                values[pollutant_name(code)] = aqi
         if values:
-            days[day] = {"main": main, "aqi": values}
+            main = max(values, key=values.get)
+            days[day] = {"aqi": values[main], "main": main, "pollutants": values,
+                         "hours": len(times)}
+        else:
+            readings = [by_time[t] for t in times]
+            mains = [r["dominant_pollutant"] for r in readings if r.get("dominant_pollutant")]
+            days[day] = {
+                "aqi": round(mean(r["aqi"] for r in readings)),
+                "main": pollutant_name(Counter(mains).most_common(1)[0][0]) if mains else None,
+                "pollutants": {},
+                "hours": len(times),
+            }
     return days

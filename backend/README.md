@@ -37,37 +37,52 @@ If AQI history is already in Supabase and only ZIP searches need seeding, run
 `data/zip_county.csv` (Texas ZIP → county) is committed. To rebuild it from
 Census files, run `python build_zip_lookup.py`.
 
-### Realtime Google readings
+### Live data: Google air quality and Open-Meteo weather
 
-The sync reads county centroids from `model/data/counties.csv`, calls Google's
-`currentConditions:lookup` endpoint, and stores the US EPA AQI index when
-available. It inserts a county reading only if its Google observation timestamp
-is newer than every timestamp already stored for that county. The table's
-`(county_code, observed_at)` primary key also prevents duplicate inserts.
-For each newly accepted observation from today, it also upserts that county's
-daily row in `aqi_metrics`, so the history endpoint and calendar reflect Google
-data. It does not backfill `aqi_metrics` with older Google observations.
+Two scheduled scripts keep the database current. Run both once a day, shortly after
+midnight Central time, weather first, then restart the API (forecasts are computed when
+it starts):
 
-Google's history endpoint is limited to 30 days. To fill earlier gaps in the
-calendar, use the existing AirNow daily archive:
+```bash
+python sync_weather.py              # today -7 days .. +2 days, all 254 counties
+python sync_google_air_quality.py   # Google hours since the last run -> daily AQI
+```
+
+**Weather** (`sync_weather.py`): Open-Meteo's forecast API (no key), same variables,
+units and Central-time days as the model's training data (`config.WEATHER_VARS`), 50
+counties per request. The model leans on tomorrow's weather, so without this run the
+forecast has no weather input. Newer forecasts replace older ones in `weather_metrics`.
+
+**Air quality** (`sync_google_air_quality.py`): one `history:lookup` call per county
+returns every hour since that county's newest stored hour (up to 30 days), stored in
+`google_realtime_readings`. Google's history runs about 3 hours behind, so counties
+updated in the last 4 hours are skipped. `--hours 720` backfills 30 days.
+
+The script then recomputes the **daily AQI** for each day that got new hours and writes
+it to `aqi_metrics`, which the model, history and map read. The daily value follows
+EPA's daily AQI (what the model was trained on): PM2.5/PM10 from the 24-hour average
+concentration, ozone/CO from the highest 8-hour average, NO2/SO2 from the highest hour,
+and the day's AQI is the highest of those. Days are Central-time calendar days; past days
+need 18 of 24 hours, today may be partial. Against AirNow monitors (Nov 5 - Dec 2), this
+matched better than averaging Google's hourly index (r 0.64 vs 0.57, MAE 8.3 vs 9.5) but
+reads about 6 points high: see `../model/reports/google_validation.md`
+(`python validate_google.py` re-runs it).
+
+Monitor data wins: days before Dec 3, 2026 (`LIVE_SINCE` in `app/database.py`) keep
+their EPA/AirNow values and Google only fills missing county-days. From Dec 3 on, Google
+owns the day and each run may rewrite it.
+
+**Cost.** Google bills each call (each history page) and gives 10,000 free calls a
+month, then $5 per 1,000. Once a day is ~254 calls (~7,600/month, free). The earlier
+plan of calling `currentConditions` every 15 minutes would be ~24,000 calls a day,
+about $2,500 a month. Run more often only if you accept the cost.
+
+**Earlier gaps.** Texas monitors stopped reporting to AirNow on Nov 26, 2026; the gap to
+Dec 2 was filled from Google's history. For older gaps, AirNow's daily archive:
 
 ```bash
 python sync_airnow_history.py --days 245
 ```
-
-This adds recent AirNow county, pollutant, and monitor observations without
-overwriting existing AQI dates. Adjust `--days` to choose another range.
-
-Run once to test:
-
-```bash
-python sync_google_air_quality.py
-```
-
-Schedule that command every 15 minutes (for example with cron or your hosting
-provider's scheduler). The command exits with an error if Google or PostgreSQL
-fails; prior successful county inserts remain committed. It does not backfill
-Google history.
 
 ## Endpoints
 
@@ -84,8 +99,8 @@ County codes are EPA's 3-digit Texas county codes: Dallas = 113, Harris = 201, T
 | `/api/counties/<code>/history?start=YYYY-MM-DD&end=YYYY-MM-DD` | `{points: [{date, aqi, category, driver}]}`. Defaults to the last 365 days. `driver` is the pollutant behind that day's AQI. |
 | `/api/counties/<code>/forecast` | `{forecast_date, predicted_aqi, category, expected_error}`. Returns 404 if the county stopped reporting. |
 | `/api/forecast` | Forecasts for all counties |
-| `/api/counties/<code>/pollutants?days=30` | Daily AQI per pollutant (`Ozone`, `PM2.5`, `PM10`) from AirNow, plus the latest value of each |
-| `/api/map` | Every monitor's latest AQI (`site, lat, lon, aqi, pollutant`) for the map heatmap |
+| `/api/counties/<code>/pollutants?days=30` | Daily AQI per pollutant from AirNow monitors, with Google estimates on days the monitors don't cover (`estimated_from`), plus the latest value of each |
+| `/api/map` | Each county's latest daily AQI at its center (`site, lat, lon, aqi, pollutant`) for the map heatmap; falls back to AirNow monitors if there is no recent data |
 | `/api/model` | Model accuracy numbers for the "how accurate is this" display |
 
 Example: `GET /api/zip/75201` returns
@@ -103,12 +118,15 @@ Example: `GET /api/zip/75201` returns
 ## Layout
 
 - `app/__init__.py`: routes
-- `app/database.py`: PostgreSQL queries and timestamp-safe realtime inserts
+- `app/database.py`: PostgreSQL queries and writes
+- `app/aqi.py`: EPA AQI per pollutant and the daily AQI from Google's hourly readings
 - `app/store.py`: database-backed AQI and ZIP reads plus forecast/model logic
 - `migrations/001_air_quality.sql`: Supabase schema
 - `import_historical.py`: one-time EPA/AirNow/ZIP import
-- `sync_google_air_quality.py`: scheduled realtime Google ingestion
-- `tests/`: API and model tests on a small fake dataset (95% coverage)
+- `sync_google_air_quality.py`: scheduled Google ingestion + daily AQI
+- `sync_weather.py`: scheduled Open-Meteo weather (today and the next 2 days)
+- `validate_google.py`: Google vs EPA monitor comparison report
+- `tests/`: API, sync and model tests on a small fake dataset, no database or network (78% coverage)
 - CORS allows `http://localhost:3000` (the Next.js dev server). Change
   `CORS_ORIGINS` in `app/__init__.py` for deployment.
 
