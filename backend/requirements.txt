@@ -3,3 +3,6 @@ flask
 flask-cors
 pytest
 pytest-cov
+psycopg[binary]>=3.2,<4
+requests
+python-dotenv

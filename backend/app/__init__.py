@@ -18,15 +18,19 @@ Endpoints (all JSON, all GET):
   /demo/                                 presentation demo page
 """
 import re
+import os
 from pathlib import Path
 
 import pandas as pd
 from flask import Flask, jsonify, redirect, request, send_from_directory
 from flask_cors import CORS
+from dotenv import load_dotenv
 
 from .store import ROOT, DataStore
+from .database import AirQualityDatabase
 
 DEMO_DIR = ROOT / "backend" / "demo"
+load_dotenv(ROOT / "backend" / ".env")
 
 DEFAULTS = {
     "DATA_DIR": ROOT / "model" / "data",
@@ -36,6 +40,7 @@ DEFAULTS = {
     "COMPARISON_PATH": ROOT / "model" / "reports" / "model_comparison.json",
     "COMPARISON_PREDS_PATH": ROOT / "model" / "artifacts" / "comparison_predictions.parquet",
     "CORS_ORIGINS": ["http://localhost:3000"],
+    "DATABASE_URL": os.environ.get("DATABASE_URL"),
 }
 
 
@@ -49,10 +54,16 @@ def create_app(overrides=None):
     app.config.update(overrides or {})
     CORS(app, origins=app.config["CORS_ORIGINS"])
 
+    database = None
+    if app.config["DATABASE_URL"]:
+        database = AirQualityDatabase(app.config["DATABASE_URL"])
+    elif not app.config.get("TESTING"):
+        raise RuntimeError("Set DATABASE_URL to the Supabase PostgreSQL connection string")
+
     store = DataStore(Path(app.config["DATA_DIR"]), Path(app.config["MODEL_PATH"]),
                       Path(app.config["METRICS_PATH"]), Path(app.config["ZIP_PATH"]),
                       app.config.get("COMPARISON_PATH"),
-                      app.config.get("COMPARISON_PREDS_PATH"))
+                      app.config.get("COMPARISON_PREDS_PATH"), database=database)
     app.extensions["store"] = store
 
     @app.get("/")
