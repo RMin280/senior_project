@@ -21,6 +21,9 @@ type AqiHeatmapProps = {
      neighboring states as faint outlines, and a fixed view (no zoom or drag, so the page
      scrolls past it). The dots still open a monitor. */
   plain?: boolean
+  /* With `plain`: a still picture of today's readings (the home page), Texas fitted
+     to its box, and dots that don't respond to hover or clicks */
+  preview?: boolean
 }
 
 // Texas bounding box, a little padded
@@ -34,9 +37,18 @@ const FADE_END_MILES = 112
 const NEAREST = 6
 const POWER = 3
 
-// Monitor dots (smaller now there's one per county), and the one the side panel
-// shows, the largest
+// Monitor dots. On the full map they start small at the statewide view, so the shading
+// and city names read first, and reach full size by zoom 9; the dashboard's fixed map
+// keeps them full size. The one the side panel shows is the largest.
 const DOT: CircleMarkerOptions = { radius: 6, weight: 2, color: "#ffffff" }
+function dotStyle(zoom?: number): CircleMarkerOptions {
+  if (zoom === undefined) return DOT
+  const t = Math.min(1, Math.max(0, (zoom - 5) / 4))
+  return { radius: 2.6 + 3.4 * t, weight: 0.8 + 1.2 * t, color: "#ffffff" }
+}
+// Each dot's click target, an invisible circle that stays easy to hit however small
+// the dot is drawn
+const HIT_RADIUS = 10
 const FOCUS_DOT: CircleMarkerOptions = {
   radius: 13,
   weight: 3.5,
@@ -172,6 +184,7 @@ export function AqiHeatmap({
   pin,
   selected,
   plain = false,
+  preview = false,
 }: AqiHeatmapProps) {
   const container = useRef<HTMLDivElement>(null)
   const router = useRouter()
@@ -186,7 +199,11 @@ export function AqiHeatmap({
     /* the label and the pulsing ring that mark the focused dot */
     label?: Marker
     pulse: Marker
+    /* sizes every dot for the map's zoom, the focused one largest */
+    restyle: () => void
   }>()
+  // The focused dot's name, for restyling on zoom
+  const focusRef = useRef<string | undefined>(undefined)
 
   // Picking a monitor re-renders the page, which passes new copies of these
   // props. Rebuild the map only when their contents change, so it keeps its zoom.
@@ -227,16 +244,18 @@ export function AqiHeatmap({
           [25.8, -106.7],
           [36.5, -93.5],
         ],
-        plain
-          ? // Wide screens: clear of the nav pill above and the card's overlap on the left
-            window.innerWidth >= 1024
-            ? { paddingTopLeft: [48, 112], paddingBottomRight: [64, 64] }
-            : { padding: [16, 16] }
-          : { paddingTopLeft: [window.innerWidth >= 1024 ? 440 : 0, 0] },
+        preview
+          ? { padding: [12, 12] }
+          : plain
+            ? // Wide screens: clear of the nav pill above and the card's overlap on the left
+              window.innerWidth >= 1024
+              ? { paddingTopLeft: [48, 112], paddingBottomRight: [64, 64] }
+              : { padding: [16, 16] }
+            : { paddingTopLeft: [window.innerWidth >= 1024 ? 440 : 0, 0] },
       )
       // fitBounds centers Texas; on wide screens pin its west tip near the card instead,
       // so the spare width goes to the neighbors on the right, not a gap by the card
-      if (plain && window.innerWidth >= 1024) {
+      if (plain && !preview && window.innerWidth >= 1024) {
         const westX = map.latLngToContainerPoint([31.8, -106.65]).x
         map.panBy([westX - 72, 0], { animate: false })
       }
@@ -271,7 +290,11 @@ export function AqiHeatmap({
             [BOUNDS.south, BOUNDS.west],
             [BOUNDS.north, BOUNDS.east],
           ],
-          { opacity: plain ? 0.6 : 0.85, interactive: false },
+          {
+            opacity: plain ? 0.6 : 0.85,
+            interactive: false,
+            className: "aqi-haze",
+          },
         ).addTo(map)
       }
       L.geoJSON(outline, {
@@ -297,17 +320,26 @@ export function AqiHeatmap({
           ...DOT,
           fillColor: style.getPropertyValue(`--aqi-${category.key}`).trim(),
           fillOpacity: 1,
+          interactive: false,
+        }).addTo(map)
+        byName.set(s.site, dot)
+        if (preview) continue
+
+        // The dot's click target and tooltip, on an invisible circle over it
+        const hit = L.circleMarker([s.lat, s.lon], {
+          radius: HIT_RADIUS,
+          stroke: false,
+          fillOpacity: 0,
         })
           .bindTooltip(
             `<b>${escapeHtml(s.site)}</b><br>AQI ${s.aqi} · ${category.name}<br><span style="opacity:.7">${escapeHtml(s.pollutant)}</span>`,
           )
           .on("click", open)
           .addTo(map)
-        byName.set(s.site, dot)
 
         // Keyboard: on the full map each dot is a button (Tab to it, Enter to open),
         // showing its reading while focused. The dashboard's preview map links here instead.
-        const el = dot.getElement()
+        const el = hit.getElement()
         if (!plain && el) {
           el.setAttribute("tabindex", "0")
           el.setAttribute("role", "button")
@@ -315,8 +347,8 @@ export function AqiHeatmap({
             "aria-label",
             `${s.site}: AQI ${s.aqi}, ${category.name}. Show details`,
           )
-          el.addEventListener("focus", () => dot.openTooltip())
-          el.addEventListener("blur", () => dot.closeTooltip())
+          el.addEventListener("focus", () => hit.openTooltip())
+          el.addEventListener("blur", () => hit.closeTooltip())
           el.addEventListener("keydown", (event) => {
             const key = (event as KeyboardEvent).key
             if (key === "Enter" || key === " ") {
@@ -359,7 +391,23 @@ export function AqiHeatmap({
         0,
         `<div class="home-marker"><span class="home-pulse"></span></div>`,
       ).setOpacity(0)
-      setDots({ byName, home: home?.site, zip: pin?.label, label, pulse })
+      const restyle = () =>
+        byName.forEach((dot, name) =>
+          dot.setStyle(
+            name === focusRef.current
+              ? FOCUS_DOT
+              : dotStyle(plain ? undefined : map!.getZoom()),
+          ),
+        )
+      if (!plain) map.on("zoomend", restyle)
+      setDots({
+        byName,
+        home: home?.site,
+        zip: pin?.label,
+        label,
+        pulse,
+        restyle,
+      })
     }
 
     setup()
@@ -367,18 +415,17 @@ export function AqiHeatmap({
       cancelled = true
       map?.remove()
     }
-  }, [sitesJson, pinJson, pathname, router, plain])
+  }, [sitesJson, pinJson, pathname, router, plain, preview])
 
   // The focus is the dot the side panel shows: the one picked on the map, else the
   // searched ZIP's. It's drawn largest, on top, with the pulsing ring and the label:
   // the ZIP on the ZIP's own dot, else the picked county's (or monitor's) name.
   useEffect(() => {
     if (!dots) return
-    const { byName, home, zip, label, pulse } = dots
+    const { byName, home, zip, label, pulse, restyle } = dots
     const focus = selected && byName.has(selected) ? selected : home
-    byName.forEach((dot, name) =>
-      dot.setStyle(name === focus ? FOCUS_DOT : DOT),
-    )
+    focusRef.current = focus
+    restyle()
     const focused = focus ? byName.get(focus) : undefined
     focused?.bringToFront()
     if (focused) pulse.setLatLng(focused.getLatLng()).setOpacity(1)
@@ -408,7 +455,7 @@ export function AqiHeatmap({
       {opening && (
         <div
           role="status"
-          className="pointer-events-none absolute top-20 left-1/2 z-[1000] -translate-x-1/2 rounded-full bg-card px-4 py-2 text-sm font-medium shadow-overlay max-lg:top-36"
+          className="material pointer-events-none absolute top-20 left-1/2 z-[1000] -translate-x-1/2 rounded-full px-4 py-2 text-sm font-medium max-lg:top-36"
         >
           Loading…
         </div>
@@ -420,7 +467,7 @@ export function AqiHeatmap({
 /** Small key for the heatmap colors. */
 export function HeatmapLegend({ date }: { date?: string }) {
   return (
-    <div className="pointer-events-auto rounded-xl bg-card/95 px-3 py-2 text-xs shadow-overlay">
+    <div className="material pointer-events-auto rounded-2xl px-3 py-2 text-xs">
       <div className="mb-1.5 font-medium">AQI{date ? ` · ${date}` : ""}</div>
       {/* Segments are split by a see-through border, not a gap, so every split is the same
           width at any display scaling (see AqiScale) */}

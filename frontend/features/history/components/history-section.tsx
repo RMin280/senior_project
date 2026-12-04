@@ -13,6 +13,7 @@ export function HistorySection({ history, forecastDays }: HistorySectionProps) {
 
   return (
     <Section
+      wide
       id="history"
       title="History"
       description={

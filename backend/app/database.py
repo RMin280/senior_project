@@ -9,6 +9,8 @@ from psycopg_pool import ConnectionPool
 
 from config import aqi_category
 
+from .aqi import daily_pollutant_aqi, pollutant_name
+
 # Google's readings are hourly. A day's value is the average of that day's hours, by
 # Texas (Central) time, so one dusty hour doesn't stand in for the whole day and the
 # day doesn't roll over at 6pm (UTC midnight). El Paso's hour off doesn't matter here.
@@ -16,14 +18,6 @@ LOCAL_DAY = "(observed_at AT TIME ZONE 'America/Chicago')::date"
 DAILY_FROM_HOURLY = f"""{LOCAL_DAY} AS date,
            ROUND(AVG(aqi))::int AS aqi,
            mode() WITHIN GROUP (ORDER BY dominant_pollutant) AS dominant_pollutant"""
-
-# Google's pollutant codes, as the EPA data (and the pages) name them
-POLLUTANT_NAMES = {"pm25": "PM2.5", "pm10": "PM10", "o3": "Ozone", "no2": "NO2",
-                   "co": "CO", "so2": "SO2"}
-
-
-def pollutant_name(code):
-    return POLLUTANT_NAMES.get(code, code)
 
 
 class AirQualityDatabase:
@@ -187,6 +181,9 @@ class AirQualityDatabase:
         }
 
     def pollutant_history(self, code, days):
+        """Daily AQI per pollutant for the last `days` days: the county's EPA monitors
+        (AirNow) where it has them, and estimates from Google's hourly readings for every
+        county, which take over on the days they cover."""
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
                 """SELECT date, pollutant, aqi
@@ -197,13 +194,42 @@ class AirQualityDatabase:
                    ORDER BY date, pollutant""",
                 (code, code, days),
             )
-            rows = cur.fetchall()
+            monitors = cur.fetchall()
+            cur.execute(
+                f"""SELECT {LOCAL_DAY} AS date, aqi, dominant_pollutant, pollutants
+                    FROM google_realtime_readings
+                    WHERE county_code = %s
+                      AND observed_at >= NOW() - make_interval(days => %s)
+                    ORDER BY observed_at""",
+                (code, days),
+            )
+            estimated = daily_pollutant_aqi(cur.fetchall())
+
+        by_name = {}
+        for row in monitors:
+            by_name.setdefault(row["pollutant"], {})[row["date"]] = int(row["aqi"])
+        for day, found in estimated.items():
+            for name, aqi in found["aqi"].items():
+                by_name.setdefault(name, {})[day] = aqi
+        newest = max((d for points in by_name.values() for d in points), default=None)
         series, latest = {}, {}
-        for row in rows:
-            point = {"date": row["date"].strftime("%Y-%m-%d"), "aqi": int(row["aqi"])}
-            series.setdefault(row["pollutant"], []).append(point)
-            latest[row["pollutant"]] = point
-        return {"county_code": code, "pollutants": series, "latest": latest}
+        for name, points in by_name.items():
+            kept = [{"date": d.strftime("%Y-%m-%d"), "aqi": aqi}
+                    for d, aqi in sorted(points.items())
+                    if (newest - d).days < days]
+            if kept:
+                series[name] = kept
+                latest[name] = kept[-1]
+        return {
+            "county_code": code,
+            "pollutants": series,
+            "latest": latest,
+            # The first day estimated from Google rather than measured by monitors
+            "estimated_from": (min(estimated).strftime("%Y-%m-%d")
+                               if estimated else None),
+            # The pollutant setting the newest day's AQI, when that day is Google's
+            "main": estimated[newest]["main"] if newest in estimated else None,
+        }
 
     def map_points(self):
         with self.connect() as conn, conn.cursor() as cur:

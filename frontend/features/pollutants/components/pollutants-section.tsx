@@ -4,9 +4,10 @@ import { formatApiDate } from "@/lib/utils"
 import { POLLUTANT_ORDER } from "../pollutants"
 import { PollutantCard } from "./pollutant-card"
 
-/** Each pollutant's AQI on the latest day, from the county's AirNow monitors.
-    `latestDate` is the day of the page's headline reading (from Google, which has no
-    per-pollutant AQI): monitors can lag it, and then none is marked "main". */
+/** Each pollutant's AQI on the latest day: estimated from Google's hourly readings
+    for every county, with the county's EPA monitors (AirNow) for the days before
+    those. `latestDate` is the day of the page's headline reading: when the newest
+    pollutant data lags it (monitors only), none is marked "main". */
 export function PollutantsSection({
   data,
   latestDate,
@@ -22,16 +23,21 @@ export function PollutantsSection({
     ...latest.filter((p) => p.date === newest).map((p) => p.aqi),
   )
   const current = newest >= latestDate
+  const estimated = data?.estimated_from
+  // Any days from the monitors, before Google's estimates start
+  const measured =
+    estimated && names.some((n) => data!.pollutants[n][0].date < estimated)
 
   return (
     <Section
+      wide
       id="pollutants"
       title="In the air"
       description="Each pollutant on the latest day, with its last 30 days. The main pollutant sets the overall AQI."
     >
       {names.length === 0 ? (
         <p className="mt-6 text-muted-foreground">
-          No per-pollutant readings from monitors in this county yet.
+          No per-pollutant readings for this county yet.
         </p>
       ) : (
         <>
@@ -42,15 +48,22 @@ export function PollutantsSection({
                 name={name}
                 points={data!.pollutants[name]}
                 main={
-                  current && latest[i].date === newest && latest[i].aqi === top
+                  // Google names it; for monitor days, the one with the top reading
+                  data!.main
+                    ? name === data!.main
+                    : current &&
+                      latest[i].date === newest &&
+                      latest[i].aqi === top
                 }
               />
             ))}
           </div>
           <p className="mt-6 text-xs text-muted-foreground">
-            {current
-              ? `Highest reading in the county each day, as of ${formatApiDate(newest)}. Source: AirNow.`
-              : `The county's AirNow monitors last reported on ${formatApiDate(newest)}, so these can differ from the latest reading above.`}
+            {estimated
+              ? `Estimated from Google's hourly readings for the county, averaged over each day.${measured ? ` Days before ${formatApiDate(estimated, { month: "short", day: "numeric" })} are the highest reading from the county's EPA monitors.` : ""}`
+              : current
+                ? `Highest reading in the county each day, as of ${formatApiDate(newest)}. Source: AirNow.`
+                : `The county's AirNow monitors last reported on ${formatApiDate(newest)}, so these can differ from the latest reading above.`}
           </p>
         </>
       )}

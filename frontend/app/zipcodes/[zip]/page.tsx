@@ -1,3 +1,4 @@
+import type { CSSProperties } from "react"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { ArrowRightIcon } from "@phosphor-icons/react/ssr"
@@ -17,6 +18,7 @@ import {
   type MonitorReading,
   type ZipResult,
 } from "@/lib/api"
+import { aqiColor, getCategory } from "@/lib/aqi"
 import { formatApiDate, splitMonitorName } from "@/lib/utils"
 
 const MILES_PER_KM = 0.621371
@@ -73,16 +75,22 @@ export default async function ZipCodePage({
   const mapHref = view.site
     ? `/map/${zip}?site=${encodeURIComponent(view.site)}`
     : `/map/${zip}`
+  // The page's sky takes the headline reading's category color, so the whole page
+  // says how the air is before a word is read
+  const sky = aqiColor(getCategory(forecast?.predicted_aqi ?? view.aqi).key)
 
   return (
-    <div className="flex min-h-screen flex-col bg-background">
-      <main className="flex flex-col">
+    <div
+      className="atmosphere flex min-h-screen flex-col"
+      style={{ "--atmo": sky } as CSSProperties}
+    >
+      <main className="flex flex-col pb-6">
         {/* Hero: the pill nav, then the reading card. On wide screens the map fills the
             hero from just inside the card's edge to the window's, under the nav and card,
             so the neighboring states run off the page; on phones it's a box above the card. */}
         <section
           aria-label="Air quality forecast"
-          className="relative bg-linear-to-b from-sky to-background lg:min-h-[46rem]"
+          className="relative lg:min-h-[46rem]"
         >
           <Navbar className="relative z-20" />
           <div className="mx-auto grid max-w-6xl gap-4 px-4 pt-4 pb-12 lg:grid-cols-[28rem_1fr] lg:items-start lg:px-8 lg:pt-10 lg:pb-16">
@@ -138,7 +146,7 @@ export default async function ZipCodePage({
         <HistorySection history={history} forecastDays={days} />
       </main>
 
-      <footer className="mt-16 border-t">
+      <footer className="mt-10">
         <div className="mx-auto flex max-w-6xl flex-wrap justify-between gap-x-6 gap-y-2 px-4 pt-7 pb-10 text-xs text-muted-foreground lg:px-8">
           <span>
             Current readings from Google&apos;s Air Quality API, averaged over

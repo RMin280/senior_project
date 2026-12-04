@@ -40,7 +40,7 @@ export function AqiCard({
   const category = getCategory(aqi)
 
   return (
-    <Card className="w-full max-w-md gap-3 rounded-2xl text-base shadow-raised ring-0 [--card-spacing:--spacing(8)]">
+    <Card className="material w-full max-w-md gap-3 rounded-3xl text-base ring-0 [--card-spacing:--spacing(8)]">
       <CardHeader>
         <CardTitle className="flex items-center gap-2 font-display">
           <MapPinIcon size={18} className="text-primary" aria-hidden />

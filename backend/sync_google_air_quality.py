@@ -11,7 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / "backend" / ".env")
 sys.path.insert(0, str(ROOT / "model" / "src"))
 from config import aqi_category  # noqa: E402
-from app.database import pollutant_name  # noqa: E402
+from app.aqi import pollutant_name  # noqa: E402
 
 GOOGLE_URL = "https://airquality.googleapis.com/v1/currentConditions:lookup"
 
@@ -59,7 +59,7 @@ def sync():
                 json={
                     "location": {"latitude": float(row.lat), "longitude": float(row.lon)},
                     "universalAqi": True,
-                    "extraComputations": ["LOCAL_AQI"],
+                    "extraComputations": ["LOCAL_AQI", "POLLUTANT_CONCENTRATION"],
                 },
                 headers={"X-Goog-FieldMask": "dateTime,indexes,pollutants"},
                 timeout=30,

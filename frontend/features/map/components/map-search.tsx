@@ -26,7 +26,7 @@ export function MapSearch() {
     <form
       role="search"
       onSubmit={handleSubmit}
-      className="pointer-events-auto flex h-12 w-full max-w-xs items-center rounded-full border border-input bg-white shadow-raised"
+      className="material material-field pointer-events-auto flex h-12 w-full max-w-xs items-center rounded-full"
     >
       <MapPinIcon
         size={18}

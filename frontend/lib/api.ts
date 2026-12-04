@@ -110,12 +110,18 @@ export type PollutantPoint = { date: string; aqi: number }
 
 export type PollutantHistory = {
   county_code: number
-  /* keyed by pollutant: "Ozone", "PM2.5", "PM10" */
+  /* keyed by pollutant: "PM2.5", "Ozone", "PM10", "NO2", "CO", "SO2" */
   pollutants: Record<string, PollutantPoint[]>
   latest: Record<string, PollutantPoint>
+  /* first day estimated from Google's hourly readings; days before it come from
+     the county's EPA monitors. null when it's monitors only. */
+  estimated_from: string | null
+  /* the pollutant setting the newest day's AQI, when that day is estimated */
+  main: string | null
 }
 
-/* daily AQI per pollutant (AirNow, 2021 on) for the last `days` days */
+/* daily AQI per pollutant for the last `days` days: Google estimates for every
+   county, EPA monitors (AirNow, 2021 on) before them where the county has any */
 export async function getPollutants(
   countyCode: number,
   days = 1826,

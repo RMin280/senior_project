@@ -53,7 +53,14 @@ export function PollutantCard({ name, points, main }: PollutantCardProps) {
         {category.name}
       </p>
 
-      <PollutantTrend points={points} className="h-10" />
+      {/* One day draws no line, so say why the space is empty */}
+      {points.length > 1 ? (
+        <PollutantTrend points={points} className="h-10" />
+      ) : (
+        <p className="flex h-10 items-center text-xs text-muted-foreground">
+          The trend fills in day by day.
+        </p>
+      )}
 
       {previous && (
         <p className="flex flex-wrap items-center gap-x-2 gap-y-1 text-sm text-muted-foreground">

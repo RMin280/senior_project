@@ -6,6 +6,7 @@ import {
   CartesianGrid,
   ComposedChart,
   Line,
+  ReferenceArea,
   ReferenceDot,
   ReferenceLine,
   usePlotArea,
@@ -21,7 +22,7 @@ import { Slider } from "@/components/ui/slider"
 import { ToggleGroup, ToggleGroupItem } from "@/components/ui/toggle-group"
 import { AqiChip } from "@/features/air-quality"
 import type { Forecast, HistoryPoint } from "@/lib/api"
-import { categories } from "@/lib/aqi"
+import { aqiColor, categories } from "@/lib/aqi"
 import { formatApiDate } from "@/lib/utils"
 
 type TimelineChartProps = {
@@ -147,15 +148,24 @@ function chartPoints(
   return points
 }
 
-/* Category name inside the top of its band, like the design */
-function BandLabel({ viewBox, name }: { viewBox?: unknown; name: string }) {
+/* Category name inside the top of its band, in the category's ink */
+function BandLabel({
+  viewBox,
+  name,
+  color,
+}: {
+  viewBox?: unknown
+  name: string
+  color: string
+}) {
   const { x = 0, y = 0 } = (viewBox ?? {}) as { x?: number; y?: number }
   return (
     <text
       x={x + 10}
       y={y + 18}
       fontSize={12}
-      fill="var(--muted-foreground)"
+      fontWeight={500}
+      fill={color}
       pointerEvents="none"
     >
       {name}
@@ -325,7 +335,19 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
           {/* Hover Tracking (no popup; the readout shows the spot) */}
           <ChartTooltip cursor={false} content={() => null} />
 
-          {/* Category names inside their bands */}
+          {/* Each category's band in its tint, so the line reads against Good, Moderate...
+              at a glance; then the names inside the bands */}
+          {bands.map((c, i) => (
+            <ReferenceArea
+              key={`band-${c.key}`}
+              y1={i === 0 ? 0 : bands[i - 1].hi}
+              y2={Math.min(c.hi, yMax)}
+              fill={aqiColor(c.key, "tint")}
+              fillOpacity={1}
+              stroke="none"
+              ifOverflow="hidden"
+            />
+          ))}
           {bands.map((c) => (
             <ReferenceLine
               key={c.key}
@@ -334,6 +356,7 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
               label={
                 <BandLabel
                   name={c.key === "sensitive" ? "Sensitive groups" : c.name}
+                  color={aqiColor(c.key, "ink")}
                 />
               }
             />

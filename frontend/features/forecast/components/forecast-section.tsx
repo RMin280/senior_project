@@ -15,11 +15,14 @@ const COUNT = ["", "day", "two days", "three days", "four days", "five days"]
 export function ForecastSection({ days, history }: ForecastSectionProps) {
   return (
     <Section
+      wide
       id="forecast"
       title={`The next ${COUNT[days.length] ?? `${days.length} days`}`}
-      description="Solid is measured, dashed is our forecast. The ± is the likely range."
+      description="Solid is measured, dashed is our forecast, and the shading around it is the likely range."
     >
-      {days.length > 0 ? (
+      {/* One day is already the chart's readout (and the card above), so the list is only
+          for several */}
+      {days.length > 1 ? (
         <div className="mt-6 grid gap-x-10 sm:grid-cols-3">
           {days.map((day) => (
             <ForecastDay
@@ -35,9 +38,11 @@ export function ForecastSection({ days, history }: ForecastSectionProps) {
           ))}
         </div>
       ) : (
-        <p className="mt-6 text-muted-foreground">
-          No forecast for this area right now.
-        </p>
+        days.length === 0 && (
+          <p className="mt-6 text-muted-foreground">
+            No forecast for this area right now.
+          </p>
+        )
       )}
       {/* 5Y is the longest range, so don't send the chart more than that */}
       <TimelineChart history={history.slice(-1830)} forecastDays={days} />

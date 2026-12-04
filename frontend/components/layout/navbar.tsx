@@ -21,7 +21,7 @@ export function Navbar({
     <header className={cn("flex justify-center px-4 pt-5", className)}>
       <nav
         aria-label="Main"
-        className="flex max-w-full items-center gap-1 overflow-x-auto rounded-full border bg-card p-1.5 font-display shadow-raised"
+        className="material flex max-w-full items-center gap-1 overflow-x-auto rounded-full p-1.5"
       >
         <Link
           href="/"

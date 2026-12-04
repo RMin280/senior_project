@@ -28,7 +28,7 @@ const LINK = "text-primary underline underline-offset-4"
 /** Limits worth knowing, and where the data comes from. */
 export function FinePrintSection() {
   return (
-    <Section id="fine-print" band title="Good to know">
+    <Section id="fine-print" title="Good to know">
       <dl className="mt-8 grid gap-x-10 gap-y-6 sm:grid-cols-2">
         {notes.map((note) => (
           <div key={note.title}>

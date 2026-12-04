@@ -12,7 +12,6 @@ import {
   getCounty,
   getForecast,
   getMapPoints,
-  getPollutants,
   getZip,
   type MonitorReading,
   type ZipResult,
@@ -47,7 +46,7 @@ export default async function MapPage({
   // Independent, so fetched side by side
   const [panel, nearby] = await Promise.all([
     monitorView ?? zipPanel(result),
-    withPrevious(nearestCounties(counties, from)),
+    withPrevious(nearestCounties(counties, from, 3)),
   ])
   const pin = {
     lat: result.zip_lat,
@@ -100,7 +99,7 @@ export default async function MapPage({
 }
 
 /* Side panel for the searched ZIP */
-async function zipPanel(result: ZipResult) {
+function zipPanel(result: ZipResult) {
   const { zip, county } = result
   return {
     title: zip,
@@ -109,19 +108,17 @@ async function zipPanel(result: ZipResult) {
       : `${county.county_name} County`,
     county,
     forecast: result.forecast,
-    pollutants: await getPollutants(county.county_code),
     link: { href: `/zipcodes/${zip}`, label: "Open full dashboard" },
   }
 }
 
-/* Side panel for a monitor picked on the map: its county's forecast and readings.
+/* Side panel for a monitor picked on the map: its county's forecast.
    null if the API doesn't know that county yet, so the ZIP's panel shows instead. */
 async function monitorPanel(monitor: MonitorReading, zip: string) {
   const code = monitor.county_code
-  const [county, forecast, pollutants] = await Promise.all([
+  const [county, forecast] = await Promise.all([
     getCounty(code),
     getForecast(code),
-    getPollutants(code),
   ])
   if (!county) return null
   // The site codes show smaller, after the name
@@ -134,7 +131,6 @@ async function monitorPanel(monitor: MonitorReading, zip: string) {
     place: name === place ? undefined : place,
     county,
     forecast,
-    pollutants,
     // The dashboard shows the same monitor, and its "Back to map" returns here
     link: {
       href: `/zipcodes/${zip}?site=${encodeURIComponent(monitor.site)}`,

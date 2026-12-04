@@ -123,6 +123,10 @@
   /* Geist everywhere, as in the dashboard's Sylphio design */
   html {
     @apply font-sans;
+    /* The browser's own parts in the palette: form controls, the caret, scrollbars */
+    accent-color: var(--primary);
+    caret-color: var(--primary);
+    scrollbar-color: var(--input) transparent;
   }
   body {
     @apply bg-background text-foreground;
@@ -133,12 +137,56 @@
   }
 }
 
-/* The framed "sky" behind the landing hero: deeper green at the top, fading lighter toward the bottom. */
-.sky-panel {
-  background:
-    radial-gradient(90% 60% at 50% 0%, #c6e2cf 0%, transparent 70%),
-    radial-gradient(70% 45% at 50% 100%, #dcefe2 0%, transparent 75%),
-    linear-gradient(180deg, #ddeee3 0%, #eef6f0 55%, #f3f8f4 100%);
+/* The page's sky, behind every page: the air's own color (--atmo: a category's fill,
+   Sylph green by default) washed across the top, blooming at both corners and fading
+   down to a faint tint, so no page sits on plain white. The dashboard sets --atmo to
+   its forecast's category. */
+.atmosphere {
+  --atmo: var(--aqi-good);
+  background-color: var(--background);
+  background-image:
+    radial-gradient(
+      60% 42rem at 6% -6rem,
+      color-mix(in oklab, var(--atmo) 34%, transparent),
+      transparent
+    ),
+    radial-gradient(
+      48% 36rem at 96% -2rem,
+      color-mix(in oklab, var(--atmo) 22%, transparent),
+      transparent
+    ),
+    linear-gradient(
+      180deg,
+      color-mix(in oklab, var(--atmo) 22%, var(--background)) 0,
+      color-mix(in oklab, var(--atmo) 10%, var(--background)) 44rem,
+      color-mix(in oklab, var(--atmo) 5%, var(--background)) 100%
+    );
+}
+
+/* Frosted glass, the one surface material: panels, the reading card, the nav and the
+   searches float on the sky (or the map) and let its color through. Unlayered so it
+   wins over a component's own background; solid white for readers who ask for less
+   transparency. */
+.material {
+  background-color: rgb(255 255 255 / 0.7);
+  -webkit-backdrop-filter: blur(24px) saturate(1.6);
+  backdrop-filter: blur(24px) saturate(1.6);
+  border: 1px solid rgb(255 255 255 / 0.8);
+  box-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 0.9),
+    0 1px 2px rgb(16 32 26 / 0.05),
+    0 18px 44px -16px rgb(16 32 26 / 0.2);
+}
+/* A field made of the material keeps an edge you can see. */
+.material-field {
+  border-color: var(--input);
+}
+@media (prefers-reduced-transparency: reduce) {
+  .material {
+    background-color: var(--card);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
 }
 
 /* Map markers (features/map), each a zero-size box centered on a dot: the pulsing ring
@@ -228,4 +276,18 @@
   box-shadow:
     0 1px 2px rgb(16 32 26 / 0.1),
     0 4px 14px rgb(16 32 26 / 0.16);
+}
+
+/* The one moving moment on a map: the AQI colors settle onto Texas as it loads, from a
+   soft blur to sharp. It ends at the overlay's own opacity, which Leaflet sets inline. */
+@media (prefers-reduced-motion: no-preference) {
+  .aqi-haze {
+    animation: aqi-haze-in 900ms cubic-bezier(0.16, 1, 0.3, 1) both;
+  }
+}
+@keyframes aqi-haze-in {
+  from {
+    opacity: 0;
+    filter: blur(12px) saturate(0.6);
+  }
 }
