@@ -1,17 +1,17 @@
 # Model Comparison
 
-All models are scored on the same 34,313 county-days (2024-01-01 to 2026-03-30). Training data ends 2022-12-31. Settings were picked on 2023.
+All models are scored on the same 42,960 county-days (2024-01-01 to 2026-11-04). Training data ends 2022-12-31. Settings were picked on 2023.
 
-| Rank | Model | MAE | RMSE | Category accuracy | vs. persistence | MAE on unhealthy days (782) | Train time |
+| Rank | Model | MAE | RMSE | Category accuracy | vs. persistence | MAE on unhealthy days (1006) | Train time |
 | --: | :-- | --: | --: | --: | --: | --: | --: |
-| 1 | LightGBM | 8.32 | 21.74 | 81.8% | +24.9% | 61.3 | 14.7s |
-| 2 | Neural network (MLP) | 8.78 | 22.75 | 80.8% | +20.7% | 55.4 | 26.5s |
-| 3 | SVM (RBF kernel) | 8.94 | 22.87 | 80.7% | +19.2% | 67.4 | 125.2s |
-| 4 | Random forest | 9.01 | 21.98 | 80.1% | +18.6% | 60.2 | 14.4s |
-| 5 | k-nearest neighbors | 9.51 | 22.56 | 79.3% | +14.1% | 65.9 | 6.9s |
-| 6 | Ridge regression | 9.65 | 22.99 | 79.2% | +12.9% | 60.5 | 0.5s |
-| 7 | Persistence | 11.07 | 28.37 | 77.3% | +0.0% | 57.4 | 0.0s |
-| 8 | Seasonal average | 12.15 | 25.13 | 72.5% | -9.7% | 83.4 | 0.0s |
+| 1 | LightGBM | 8.29 | 20.38 | 81.7% | +24.5% | 58.3 | 16.5s |
+| 2 | Neural network (MLP) | 8.73 | 21.21 | 80.7% | +20.5% | 52.3 | 24.7s |
+| 3 | SVM (RBF kernel) | 8.90 | 21.44 | 80.6% | +19.0% | 63.7 | 129.5s |
+| 4 | Random forest | 8.96 | 20.65 | 79.9% | +18.4% | 57.4 | 12.5s |
+| 5 | k-nearest neighbors | 9.49 | 21.26 | 79.2% | +13.6% | 63.1 | 7.9s |
+| 6 | Ridge regression | 9.60 | 21.61 | 79.0% | +12.6% | 58.3 | 0.5s |
+| 7 | Persistence | 10.98 | 26.59 | 77.0% | +0.0% | 54.6 | 0.0s |
+| 8 | Seasonal average | 12.25 | 23.98 | 71.6% | -11.6% | 80.4 | 0.0s |
 
 ## What each model is
 
