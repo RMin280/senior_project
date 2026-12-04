@@ -149,8 +149,8 @@ export default async function ZipCodePage({
       <footer className="mt-10">
         <div className="mx-auto flex max-w-6xl flex-wrap justify-between gap-x-6 gap-y-2 px-4 pt-7 pb-10 text-xs text-muted-foreground lg:px-8">
           <span>
-            Current readings from Google&apos;s Air Quality API, averaged over
-            the day. History and per-pollutant readings from the U.S. EPA (AQS
+            Current readings from Google&apos;s Air Quality API, worked out per
+            day the way the EPA does. History and per-pollutant readings from the U.S. EPA (AQS
             and AirNow). Forecasts are model estimates.
           </span>
           <Link

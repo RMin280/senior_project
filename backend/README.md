@@ -56,7 +56,8 @@ forecast has no weather input. Newer forecasts replace older ones in `weather_me
 **Air quality** (`sync_google_air_quality.py`): one `history:lookup` call per county
 returns every hour since that county's newest stored hour (up to 30 days), stored in
 `google_realtime_readings`. Google's history runs about 3 hours behind, so counties
-updated in the last 4 hours are skipped. `--hours 720` backfills 30 days.
+updated in the last 20 hours are skipped (`--min-gap`), and a run stops after 300
+calls (`--max-calls`), so extra runs cost nothing. `--hours 720` backfills 30 days.
 
 The script then recomputes the **daily AQI** for each day that got new hours and writes
 it to `aqi_metrics`, which the model, history and map read. The daily value follows

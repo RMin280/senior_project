@@ -60,7 +60,7 @@ export function PollutantsSection({
           </div>
           <p className="mt-6 text-xs text-muted-foreground">
             {estimated
-              ? `Estimated from Google's hourly readings for the county, averaged over each day.${measured ? ` Days before ${formatApiDate(estimated, { month: "short", day: "numeric" })} are the highest reading from the county's EPA monitors.` : ""}`
+              ? `Estimated from Google's hourly readings for the county, worked out per day the way the EPA does.${measured ? ` Days before ${formatApiDate(estimated, { month: "short", day: "numeric" })} are the highest reading from the county's EPA monitors.` : ""}`
               : current
                 ? `Highest reading in the county each day, as of ${formatApiDate(newest)}. Source: AirNow.`
                 : `The county's AirNow monitors last reported on ${formatApiDate(newest)}, so these can differ from the latest reading above.`}

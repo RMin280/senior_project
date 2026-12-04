@@ -6,11 +6,16 @@ it has been since the last run. Google bills each call (each history page) as on
 and the free tier is 10,000 a month: 254 counties once a day is about 7,600 a month.
 Google's history lags about 3 hours behind real time.
 
+To stay free, a county is skipped if its newest stored hour is under 20 hours old
+(`--min-gap`), and a run stops after 300 calls (`--max-calls`); the rest catch up next
+run. So running it by mistake many times a day costs nothing extra.
+
 Each run then recomputes the daily AQI (app.aqi.daily_aqi, EPA's daily method) for every
 day that got new hours and writes it to aqi_metrics, which the forecast model reads.
 
     python sync_google_air_quality.py               # catch up since the last run
     python sync_google_air_quality.py --hours 720   # backfill the last 30 days
+    python sync_google_air_quality.py --min-gap 4   # fresher data (one extra run, ~254 calls)
 """
 import argparse
 import math
@@ -33,7 +38,8 @@ from app.aqi import daily_aqi, local_day, pollutant_name  # noqa: E402
 GOOGLE_URL = "https://airquality.googleapis.com/v1/history:lookup"
 MAX_HOURS = 720   # Google keeps 30 days of history
 PAGE_SIZE = 168   # the most hours Google returns per page (each page is billed)
-MIN_GAP_HOURS = 4  # history lags ~3 hours, so a shorter gap has nothing new yet
+MIN_GAP_HOURS = 20  # skip counties fetched more recently (history lags ~3 h anyway)
+MAX_CALLS_PER_RUN = 300  # hard stop, so no run can eat the 10,000 free calls a month
 
 
 def parse_response(county_code, response):
@@ -59,15 +65,15 @@ def parse_response(county_code, response):
     }
 
 
-def hours_to_fetch(last, now, forced=None):
+def hours_to_fetch(last, now, forced=None, min_gap=MIN_GAP_HOURS):
     """How many hours to ask Google for: everything since `last`, at most 30 days;
-    0 when the last stored hour is too recent for history to have anything newer."""
+    0 when the last stored hour is less than `min_gap` hours old."""
     if forced:
         return min(forced, MAX_HOURS)
     if last is None:
         return MAX_HOURS
     gap = (now - last).total_seconds() / 3600
-    return 0 if gap < MIN_GAP_HOURS else min(math.ceil(gap), MAX_HOURS)
+    return 0 if gap < min_gap else min(math.ceil(gap), MAX_HOURS)
 
 
 def _post(session, api_key, body):
@@ -122,7 +128,7 @@ def update_daily(database, first_day):
     return len(rows)
 
 
-def sync(forced_hours=None):
+def sync(forced_hours=None, min_gap=MIN_GAP_HOURS, max_calls=MAX_CALLS_PER_RUN):
     api_key = os.environ.get("GOOGLE_AIR_QUALITY_API_KEY")
     database_url = os.environ.get("DATABASE_URL")
     if not api_key:
@@ -136,11 +142,14 @@ def sync(forced_hours=None):
     counties = database.load_counties()
     latest = database.latest_reading_times()
     now = datetime.now(timezone.utc)
-    saved, calls, first_new = 0, 0, None
+    saved, calls, first_new, stopped = 0, 0, None, 0
     with requests.Session() as session:
         for row in counties.itertuples(index=False):
-            hours = hours_to_fetch(latest.get(int(row.county_code)), now, forced_hours)
+            hours = hours_to_fetch(latest.get(int(row.county_code)), now, forced_hours, min_gap)
             if not hours:
+                continue
+            if calls + math.ceil(hours / PAGE_SIZE) > max_calls:
+                stopped += 1
                 continue
             found, used = fetch_hours(session, api_key, row.lat, row.lon, hours)
             calls += used
@@ -154,9 +163,16 @@ def sync(forced_hours=None):
     days = update_daily(database, local_day(first_new)) if first_new else 0
     print(f"{calls} Google calls; saved {saved} hourly readings; "
           f"updated {days} county-days for {len(counties)} counties.")
+    if stopped:
+        print(f"Stopped at the {max_calls}-call limit: {stopped} counties left for next run.")
 
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
     parser.add_argument("--hours", type=int, help="fetch this many past hours (max 720)")
-    sync(parser.parse_args().hours)
+    parser.add_argument("--min-gap", type=float, default=MIN_GAP_HOURS,
+                        help="skip counties with an hour stored more recently than this")
+    parser.add_argument("--max-calls", type=int, default=MAX_CALLS_PER_RUN,
+                        help="stop after this many Google calls")
+    args = parser.parse_args()
+    sync(args.hours, args.min_gap, args.max_calls)

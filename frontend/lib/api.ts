@@ -2,7 +2,9 @@ import { cacheLife } from "next/cache"
 
 // Data calls are cached for a minute (Google readings sync hourly), so going back
 // and forth between the map and dashboard doesn't wait on the API again.
-const API_URL = process.env.API_URL ?? "http://localhost:5000"
+// 127.0.0.1, not localhost: on Windows "localhost" tries IPv6 first and every call
+// waits ~200ms before falling back to the API on IPv4
+const API_URL = process.env.API_URL ?? "http://127.0.0.1:5000"
 
 export type County = {
   county_code: number

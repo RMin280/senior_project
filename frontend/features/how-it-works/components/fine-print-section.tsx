@@ -6,8 +6,12 @@ const notes = [
     text: "Current readings come from Google's Air Quality API, which estimates the air for every county, including the many without a monitor.",
   },
   {
-    title: "Today's number is an average so far.",
-    text: "Google's readings are hourly. A day's AQI is the average of its hours, so today's can move until the day is over.",
+    title: "Today's number can still change.",
+    text: "Google's readings are hourly. A day's AQI is worked out from its hours the way the EPA does (24-hour average for particles, worst 8 hours for ozone), so today's can move until the day is over.",
+  },
+  {
+    title: "Google's readings are estimates.",
+    text: "Google models the air rather than measuring it. Against EPA monitors in November 2026, its daily AQI landed in the same category 82% of the time and ran about 6 points high.",
   },
   {
     title: "Past days use the worst monitor reading.",

@@ -31,7 +31,7 @@ screen.
 - `/map/<zip>`: Texas AQI heatmap (`features/map`) with the ZIP's forecast and pollutant trends, plus a link to the dashboard. Uses Leaflet with OpenStreetMap tiles; the Texas outline is `public/texas.json`.
 - `/zipcodes/<zip>`: full dashboard
 
-The frontend looks for the API at `http://localhost:5000`. To use a different address, copy `.env.example` to `.env.local` and change `API_URL`.
+The frontend looks for the API at `http://127.0.0.1:5000` (not `localhost`, which adds ~200ms per call on Windows). To use a different address, copy `.env.example` to `.env.local` and change `API_URL`.
 
 All API calls live in `lib/api.ts`. They run on the server, so `API_URL` never reaches the browser.
 
