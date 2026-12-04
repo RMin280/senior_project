@@ -5,7 +5,7 @@ import { ZipSearch } from "@/features/search"
 /* no ZIP code found, or not in Texas */
 export default function ZipNotFound() {
   return (
-    <div className="flex min-h-screen flex-col bg-linear-to-b from-sky to-background bg-size-[100%_40rem] bg-no-repeat">
+    <div className="atmosphere flex min-h-screen flex-col">
       <Navbar />
 
       {/* Centered in the space below the navbar; pb-14 (the navbar's height) moves it to the middle of the window */}

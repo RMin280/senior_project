@@ -16,20 +16,18 @@ export const metadata: Metadata = { title: "How it works · Sylph" }
    the rest of the page shows right away while they load. */
 export default function HowItWorksPage() {
   return (
-    <div className="flex min-h-screen flex-col bg-linear-to-b from-sky to-background bg-size-[100%_40rem] bg-no-repeat">
-      <Navbar />
+    <div className="atmosphere flex min-h-screen flex-col">
+      <Navbar current="/accuracy" />
 
       <main className="flex flex-col pb-24">
-        <header className="mx-auto w-full max-w-4xl px-4 pt-16">
-          <p className="text-sm font-medium text-primary">How it works</p>
-          <h1 className="mt-3 font-display text-4xl leading-tight font-medium tracking-tighter text-balance sm:text-5xl">
-            From air monitors to tomorrow&apos;s forecast
+        <header className="mx-auto w-full max-w-4xl px-4 pt-16 pb-8 sm:pt-20 sm:pb-10">
+          <h1 className="text-4xl leading-[1.05] font-medium tracking-[-0.035em] text-balance sm:text-6xl">
+            From air readings to tomorrow&apos;s forecast
           </h1>
-          <p className="mt-4 max-w-2xl text-muted-foreground">
-            Sylph turns daily readings from air monitors across Texas into a
-            next-day AQI forecast for every county that has one. Here&apos;s
-            where the data comes from, how the forecast is made, and how often
-            it&apos;s right.
+          <p className="mt-5 max-w-2xl text-lg text-pretty text-muted-foreground">
+            Sylph turns air quality readings for every Texas county into a
+            next-day AQI forecast. Here&apos;s where the data comes from, how
+            the forecast is made, and how often it&apos;s right.
           </p>
         </header>
 

@@ -1,56 +1,66 @@
 "use client"
 
-import { useEffect, useRef, useState } from "react"
+import { useEffect, useRef, useState, useTransition } from "react"
 import { usePathname, useRouter } from "next/navigation"
-import type { CircleMarker, CircleMarkerOptions } from "leaflet"
+import type { CircleMarker, CircleMarkerOptions, Marker } from "leaflet"
 import "leaflet/dist/leaflet.css"
 import { categories, getCategory } from "@/lib/aqi"
 import type { MonitorReading } from "@/lib/api"
-import { cn } from "@/lib/utils"
+import { cn, distanceMiles, splitMonitorName } from "@/lib/utils"
 
-type Pin = { lat: number; lon: number; label: string }
+type Pin = { lat: number; lon: number; label: string; countyCode: number }
 
 type AqiHeatmapProps = {
   sites: MonitorReading[]
-  /* the searched zip code's location, shown as a pin */
+  /* the searched zip code: its county's dot is labeled with it, and is the focus
+     (largest, with a pulsing ring) until another dot is picked */
   pin?: Pin
-  /* name of the monitor picked on the map, drawn larger */
+  /* name of the monitor picked on the map, which takes the focus */
   selected?: string
+  /* The dashboard's look: no street tiles, Texas in white under a soft haze, the
+     neighboring states as faint outlines, and a fixed view (no zoom or drag, so the page
+     scrolls past it). The dots still open a monitor. */
+  plain?: boolean
+  /* With `plain`: a still picture of today's readings (the home page), Texas fitted
+     to its box, and dots that don't respond to hover or clicks */
+  preview?: boolean
 }
 
 // Texas bounding box, a little padded
 const BOUNDS = { west: -107, east: -93.3, south: 25.6, north: 36.7 }
 const GRID_W = 360
 // Past this distance from every monitor, the color fades out (we don't know the air there)
-const FADE_START_KM = 60
-const FADE_END_KM = 180
+const FADE_START_MILES = 37
+const FADE_END_MILES = 112
 // Each spot on the map blends only its nearest monitors, closer ones counting much more
 // (1/distance^POWER). Blending all of them let far-away readings wash out a local one.
 const NEAREST = 6
 const POWER = 3
 
-// Monitor dots, and the one picked on the map
-const DOT: CircleMarkerOptions = { radius: 4, weight: 1.5, color: "#ffffff" }
-const PICKED_DOT: CircleMarkerOptions = {
-  radius: 8,
-  weight: 3,
+// Monitor dots. On the full map they start small at the statewide view, so the shading
+// and city names read first, and reach full size by zoom 9; the dashboard's fixed map
+// keeps them full size. The one the side panel shows is the largest.
+const DOT: CircleMarkerOptions = { radius: 6, weight: 2, color: "#ffffff" }
+function dotStyle(zoom?: number): CircleMarkerOptions {
+  if (zoom === undefined) return DOT
+  const t = Math.min(1, Math.max(0, (zoom - 5) / 4))
+  return { radius: 2.6 + 3.4 * t, weight: 0.8 + 1.2 * t, color: "#ffffff" }
+}
+// Each dot's click target, an invisible circle that stays easy to hit however small
+// the dot is drawn
+const HIT_RADIUS = 10
+const FOCUS_DOT: CircleMarkerOptions = {
+  radius: 13,
+  weight: 3.5,
   color: "#10201a",
 }
+// Miles per degree of latitude
+const MILES_PER_DEGREE = 69.09
 
 /* Web Mercator so the image lines up with the map tiles */
 const mercY = (lat: number) =>
   Math.log(Math.tan(Math.PI / 4 + (lat * Math.PI) / 360))
 const invMercY = (y: number) => (360 / Math.PI) * Math.atan(Math.exp(y)) - 90
-
-function km(lat1: number, lon1: number, lat2: number, lon2: number) {
-  const r = Math.PI / 180
-  const dLat = (lat2 - lat1) * r
-  const dLon = (lon2 - lon1) * r
-  const a =
-    Math.sin(dLat / 2) ** 2 +
-    Math.cos(lat1 * r) * Math.cos(lat2 * r) * Math.sin(dLon / 2) ** 2
-  return 12742 * Math.asin(Math.sqrt(a))
-}
 
 const escapeHtml = (text: string) =>
   text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`)
@@ -71,7 +81,11 @@ function makeColorScale() {
 }
 
 /* Inverse-distance-weighted AQI surface from the nearest monitors, clipped to the Texas outline */
-function drawSurface(sites: MonitorReading[], outline: number[][][]) {
+function drawSurface(
+  sites: MonitorReading[],
+  outline: number[][][],
+  blur: number,
+) {
   const yTop = mercY(BOUNDS.north)
   const yBottom = mercY(BOUNDS.south)
   const gridH = Math.round(
@@ -85,18 +99,25 @@ function drawSurface(sites: MonitorReading[], outline: number[][][]) {
   surface.height = gridH
   const ctx = surface.getContext("2d")!
   const image = ctx.createImageData(GRID_W, gridH)
-  // The NEAREST closest monitors to the current spot, sorted by distance
+  // The NEAREST closest monitors to the current spot, sorted by squared distance
   const dist = new Float64Array(NEAREST)
   const aqi = new Float64Array(NEAREST)
+  const siteLat = Float64Array.from(sites, (s) => s.lat)
+  const siteLon = Float64Array.from(sites, (s) => s.lon)
 
+  // ~120k spots x 254 counties: a flat-earth distance (scaled by the row's latitude)
+  // instead of haversine keeps this ~100ms instead of ~600ms, within 1% across Texas
   for (let row = 0; row < gridH; row++) {
     const lat = invMercY(yTop - ((row + 0.5) / gridH) * (yTop - yBottom))
+    const lonScale = Math.cos((lat * Math.PI) / 180)
     for (let col = 0; col < GRID_W; col++) {
       const lon =
         BOUNDS.west + ((col + 0.5) / GRID_W) * (BOUNDS.east - BOUNDS.west)
       dist.fill(Infinity)
-      for (const s of sites) {
-        const d = Math.max(km(lat, lon, s.lat, s.lon), 1)
+      for (let i = 0; i < siteLat.length; i++) {
+        const dx = (lon - siteLon[i]) * lonScale
+        const dy = lat - siteLat[i]
+        const d = dx * dx + dy * dy
         if (d >= dist[NEAREST - 1]) continue
         // Insert, keeping the list sorted
         let k = NEAREST - 1
@@ -105,22 +126,25 @@ function drawSurface(sites: MonitorReading[], outline: number[][][]) {
           aqi[k] = aqi[k - 1]
         }
         dist[k] = d
-        aqi[k] = s.aqi
+        aqi[k] = sites[i].aqi
       }
       let weight = 0
       let total = 0
       for (let k = 0; k < NEAREST && dist[k] < Infinity; k++) {
-        const w = 1 / dist[k] ** POWER
+        const miles = Math.max(Math.sqrt(dist[k]) * MILES_PER_DEGREE, 1)
+        const w = 1 / miles ** POWER
         weight += w
         total += w * aqi[k]
       }
-      const nearest = dist[0]
+      const nearest = Math.sqrt(dist[0]) * MILES_PER_DEGREE
       const fade =
-        nearest <= FADE_START_KM
+        nearest <= FADE_START_MILES
           ? 1
           : Math.max(
               0,
-              1 - (nearest - FADE_START_KM) / (FADE_END_KM - FADE_START_KM),
+              1 -
+                (nearest - FADE_START_MILES) /
+                  (FADE_END_MILES - FADE_START_MILES),
             )
       const [r, g, b] = colorOf(total / weight)
       const i = (row * GRID_W + col) * 4
@@ -148,18 +172,38 @@ function drawSurface(sites: MonitorReading[], outline: number[][][]) {
     out.closePath()
   }
   out.clip()
-  // Just enough blur to soften the edges between categories
-  out.filter = "blur(1.5px)"
+  // Blur softens the edges between categories (a lot more on the plain map, so areas blend)
+  out.filter = `blur(${blur}px)`
   out.drawImage(surface, 0, 0)
   return clipped.toDataURL()
 }
 
 /** Map of Texas colored by the latest AQI at each monitor, blended in between. */
-export function AqiHeatmap({ sites, pin, selected }: AqiHeatmapProps) {
+export function AqiHeatmap({
+  sites,
+  pin,
+  selected,
+  plain = false,
+  preview = false,
+}: AqiHeatmapProps) {
   const container = useRef<HTMLDivElement>(null)
   const router = useRouter()
   const pathname = usePathname()
-  const [dots, setDots] = useState<Map<string, CircleMarker>>()
+  // Opening a monitor waits on the server; show that the click registered
+  const [opening, startTransition] = useTransition()
+  const [dots, setDots] = useState<{
+    byName: Map<string, CircleMarker>
+    /* the searched ZIP's dot, and the ZIP */
+    home?: string
+    zip?: string
+    /* the label and the pulsing ring that mark the focused dot */
+    label?: Marker
+    pulse: Marker
+    /* sizes every dot for the map's zoom, the focused one largest */
+    restyle: () => void
+  }>()
+  // The focused dot's name, for restyling on zoom
+  const focusRef = useRef<string | undefined>(undefined)
 
   // Picking a monitor re-renders the page, which passes new copies of these
   // props. Rebuild the map only when their contents change, so it keeps its zoom.
@@ -174,13 +218,25 @@ export function AqiHeatmap({ sites, pin, selected }: AqiHeatmapProps) {
 
     async function setup() {
       const L = (await import("leaflet")).default
-      const outline = await fetch("/texas.json").then((r) => r.json())
+      const [outline, neighbors] = await Promise.all([
+        fetch("/texas.json").then((r) => r.json()),
+        plain ? fetch("/neighbors.json").then((r) => r.json()) : null,
+      ])
       if (cancelled || !container.current) return
 
       map = L.map(container.current, {
         zoomControl: false,
-        scrollWheelZoom: true,
-        attributionControl: true,
+        scrollWheelZoom: !plain,
+        attributionControl: !plain,
+        ...(plain && {
+          dragging: false,
+          touchZoom: false,
+          doubleClickZoom: false,
+          boxZoom: false,
+          keyboard: false,
+          // Fractional zoom, so Texas fills its box instead of snapping a size smaller
+          zoomSnap: 0.1,
+        }),
       })
       // A view must be set before vector layers are added
       map.fitBounds(
@@ -188,30 +244,63 @@ export function AqiHeatmap({ sites, pin, selected }: AqiHeatmapProps) {
           [25.8, -106.7],
           [36.5, -93.5],
         ],
-        { paddingTopLeft: [window.innerWidth >= 1024 ? 440 : 0, 0] },
+        preview
+          ? { padding: [12, 12] }
+          : plain
+            ? // Wide screens: clear of the nav pill above and the card's overlap on the left
+              window.innerWidth >= 1024
+              ? { paddingTopLeft: [48, 112], paddingBottomRight: [64, 64] }
+              : { padding: [16, 16] }
+            : { paddingTopLeft: [window.innerWidth >= 1024 ? 440 : 0, 0] },
       )
-      L.control.zoom({ position: "bottomright" }).addTo(map)
-      L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
-        maxZoom: 12,
-        attribution:
-          '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
-      }).addTo(map)
+      // fitBounds centers Texas; on wide screens pin its west tip near the card instead,
+      // so the spare width goes to the neighbors on the right, not a gap by the card
+      if (plain && !preview && window.innerWidth >= 1024) {
+        const westX = map.latLngToContainerPoint([31.8, -106.65]).x
+        map.panBy([westX - 72, 0], { animate: false })
+      }
+      // No +/- buttons (zoomControl above): scroll, pinch and double-click still zoom
+      if (!plain) {
+        L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png", {
+          maxZoom: 12,
+          attribution:
+            '&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors',
+        }).addTo(map)
+      } else {
+        L.geoJSON(neighbors, {
+          style: { color: "#56665e", weight: 1, fill: false, opacity: 0.45 },
+          interactive: false,
+        }).addTo(map)
+        // The state lit in white, in its own pane under the haze (overlays are z-index 400)
+        map.createPane("land").style.zIndex = "350"
+        L.geoJSON(outline, {
+          pane: "land",
+          style: { stroke: false, fillColor: "#ffffff", fillOpacity: 1 },
+          interactive: false,
+        }).addTo(map)
+      }
 
       const rings: number[][][] = outline.geometry.coordinates.map(
         (polygon: number[][][]) => polygon[0],
       )
       if (sites.length > 0) {
         L.imageOverlay(
-          drawSurface(sites, rings),
+          drawSurface(sites, rings, plain ? 7 : 1.5),
           [
             [BOUNDS.south, BOUNDS.west],
             [BOUNDS.north, BOUNDS.east],
           ],
-          { opacity: 0.85, interactive: false },
+          {
+            opacity: plain ? 0.6 : 0.85,
+            interactive: false,
+            className: "aqi-haze",
+          },
         ).addTo(map)
       }
       L.geoJSON(outline, {
-        style: { color: "#2f7d57", weight: 1.5, fill: false, opacity: 0.6 },
+        style: plain
+          ? { color: "#56665e", weight: 1.25, fill: false, opacity: 0.55 }
+          : { color: "#2f7d57", weight: 1.5, fill: false, opacity: 0.6 },
         interactive: false,
       }).addTo(map)
 
@@ -221,33 +310,104 @@ export function AqiHeatmap({ sites, pin, selected }: AqiHeatmapProps) {
       const byName = new Map<string, CircleMarker>()
       for (const s of sites) {
         const category = getCategory(s.aqi)
-        const dot = L.circleMarker([s.lat, s.lon], {
-          ...DOT,
-          fillColor: style.getPropertyValue(`--aqi-${category.key}`).trim(),
-          fillOpacity: 1,
-        })
-          .bindTooltip(
-            `<b>${escapeHtml(s.site)}</b><br>AQI ${s.aqi} · ${category.name}<br><span style="opacity:.7">${s.pollutant}</span>`,
-          )
-          .on("click", () =>
+        const open = () =>
+          startTransition(() =>
             router.push(`${pathname}?site=${encodeURIComponent(s.site)}`, {
               scroll: false,
             }),
           )
-          .addTo(map)
+        const dot = L.circleMarker([s.lat, s.lon], {
+          ...DOT,
+          fillColor: style.getPropertyValue(`--aqi-${category.key}`).trim(),
+          fillOpacity: 1,
+          interactive: false,
+        }).addTo(map)
         byName.set(s.site, dot)
+        if (preview) continue
+
+        // The dot's click target and tooltip, on an invisible circle over it
+        const hit = L.circleMarker([s.lat, s.lon], {
+          radius: HIT_RADIUS,
+          stroke: false,
+          fillOpacity: 0,
+        })
+          .bindTooltip(
+            `<b>${escapeHtml(s.site)}</b><br>AQI ${s.aqi} · ${category.name}<br><span style="opacity:.7">${escapeHtml(s.pollutant)}</span>`,
+          )
+          .on("click", open)
+          .addTo(map)
+
+        // Keyboard: on the full map each dot is a button (Tab to it, Enter to open),
+        // showing its reading while focused. The dashboard's preview map links here instead.
+        const el = hit.getElement()
+        if (!plain && el) {
+          el.setAttribute("tabindex", "0")
+          el.setAttribute("role", "button")
+          el.setAttribute(
+            "aria-label",
+            `${s.site}: AQI ${s.aqi}, ${category.name}. Show details`,
+          )
+          el.addEventListener("focus", () => hit.openTooltip())
+          el.addEventListener("blur", () => hit.closeTooltip())
+          el.addEventListener("keydown", (event) => {
+            const key = (event as KeyboardEvent).key
+            if (key === "Enter" || key === " ") {
+              event.preventDefault()
+              open()
+            }
+          })
+        }
       }
 
-      if (pin) {
-        const icon = L.divIcon({
-          className: "",
-          html: `<div class="map-pin"><svg width="30" height="40" viewBox="0 0 30 40" aria-hidden="true"><path d="M15 39C15 39 28 24 28 14A13 13 0 0 0 2 14C2 24 15 39 15 39Z" fill="#ffffff" stroke="#2f7d57" stroke-width="2.5"/><circle cx="15" cy="14" r="5" fill="#2f7d57"/></svg><span>${escapeHtml(pin.label)}</span></div>`,
-          iconSize: [30, 40],
-          iconAnchor: [15, 39],
-        })
-        L.marker([pin.lat, pin.lon], { icon, keyboard: false }).addTo(map)
-      }
-      setDots(byName)
+      // The searched ZIP's dot: its county's (the one nearest the ZIP, if the county
+      // has several monitors), with the ZIP as a label above it. With no reading for
+      // that county, the label marks the ZIP itself.
+      const home = pin
+        ? sites
+            .filter((s) => s.county_code === pin.countyCode)
+            .sort(
+              (a, b) =>
+                distanceMiles(pin.lat, pin.lon, a.lat, a.lon) -
+                distanceMiles(pin.lat, pin.lon, b.lat, b.lon),
+            )[0]
+        : undefined
+      // Zero-size markers centered on their spot; the CSS draws around it
+      const marker = (lat: number, lon: number, html: string) =>
+        L.marker([lat, lon], {
+          icon: L.divIcon({ className: "", html, iconSize: [0, 0] }),
+          interactive: false,
+          keyboard: false,
+        }).addTo(map!)
+      const label = pin
+        ? marker(
+            home?.lat ?? pin.lat,
+            home?.lon ?? pin.lon,
+            `<div class="home-marker"><span class="home-label">${escapeHtml(pin.label)}</span></div>`,
+          )
+        : undefined
+      // Moved onto whichever dot has the focus (see below)
+      const pulse = marker(
+        0,
+        0,
+        `<div class="home-marker"><span class="home-pulse"></span></div>`,
+      ).setOpacity(0)
+      const restyle = () =>
+        byName.forEach((dot, name) =>
+          dot.setStyle(
+            name === focusRef.current
+              ? FOCUS_DOT
+              : dotStyle(plain ? undefined : map!.getZoom()),
+          ),
+        )
+      if (!plain) map.on("zoomend", restyle)
+      setDots({
+        byName,
+        home: home?.site,
+        zip: pin?.label,
+        label,
+        pulse,
+        restyle,
+      })
     }
 
     setup()
@@ -255,30 +415,59 @@ export function AqiHeatmap({ sites, pin, selected }: AqiHeatmapProps) {
       cancelled = true
       map?.remove()
     }
-  }, [sitesJson, pinJson, pathname, router])
+  }, [sitesJson, pinJson, pathname, router, plain, preview])
 
-  // Draw the picked monitor larger, on top of the others
+  // The focus is the dot the side panel shows: the one picked on the map, else the
+  // searched ZIP's. It's drawn largest, on top, with the pulsing ring and the label:
+  // the ZIP on the ZIP's own dot, else the picked county's (or monitor's) name.
   useEffect(() => {
-    dots?.forEach((dot, name) => {
-      dot.setStyle(name === selected ? PICKED_DOT : DOT)
-      if (name === selected) dot.bringToFront()
-    })
+    if (!dots) return
+    const { byName, home, zip, label, pulse, restyle } = dots
+    const focus = selected && byName.has(selected) ? selected : home
+    focusRef.current = focus
+    restyle()
+    const focused = focus ? byName.get(focus) : undefined
+    focused?.bringToFront()
+    if (focused) pulse.setLatLng(focused.getLatLng()).setOpacity(1)
+    else pulse.setOpacity(0)
+    if (label && focus && focused) {
+      label.setLatLng(focused.getLatLng())
+      const text = label.getElement()?.querySelector(".home-label")
+      if (text)
+        text.textContent =
+          focus === home && zip ? zip : splitMonitorName(focus).name
+    }
+    // With no dot to sit on (the ZIP's county has no reading), it sits lower
+    label?.getElement()?.firstElementChild?.classList.toggle("small", !focused)
   }, [dots, selected])
 
   return (
-    <div
-      ref={container}
-      role="region"
-      aria-label="Map of Texas air quality"
-      className="h-full w-full bg-sky"
-    />
+    <div className="relative h-full w-full">
+      <div
+        ref={container}
+        role="region"
+        aria-label="Map of Texas air quality"
+        aria-busy={opening}
+        className="h-full w-full bg-sky"
+        // Inline, to beat leaflet.css's gray container background
+        style={plain ? { background: "transparent" } : undefined}
+      />
+      {opening && (
+        <div
+          role="status"
+          className="material pointer-events-none absolute top-20 left-1/2 z-[1000] -translate-x-1/2 rounded-full px-4 py-2 text-sm font-medium max-lg:top-36"
+        >
+          Loading…
+        </div>
+      )}
+    </div>
   )
 }
 
 /** Small key for the heatmap colors. */
 export function HeatmapLegend({ date }: { date?: string }) {
   return (
-    <div className="pointer-events-auto rounded-xl bg-card/95 px-3 py-2 text-xs shadow-overlay">
+    <div className="material pointer-events-auto rounded-2xl px-3 py-2 text-xs">
       <div className="mb-1.5 font-medium">AQI{date ? ` · ${date}` : ""}</div>
       {/* Segments are split by a see-through border, not a gap, so every split is the same
           width at any display scaling (see AqiScale) */}
