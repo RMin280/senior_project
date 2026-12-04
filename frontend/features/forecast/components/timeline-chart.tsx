@@ -170,6 +170,9 @@ function SplitLabel({ viewBox }: { viewBox?: unknown }) {
   const { x = 0, y = 0 } = (viewBox ?? {}) as { x?: number; y?: number }
   const plot = usePlotArea()
   const room = plot ? plot.x + plot.width - x : 0
+  // With a single measured day the split sits at the left edge: no room for "Measured",
+  // and "Forecast" would cover the band name there
+  if (!plot || x - plot.x < 72) return null
   return (
     <g fontSize={12} fill="var(--muted-foreground)" pointerEvents="none">
       <text x={x - 8} y={y + 14} textAnchor="end">
@@ -204,6 +207,9 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
   const lastIndex = points.length - 1
   const latestDate = history[history.length - 1].date
   const firstDate = points[0].date
+  // Most counties' history starts with the Google readings, so it can be a single day:
+  // then every range shows the same thing, and the two end ticks would be one date
+  const ranged = Date.parse(latestDate) - Date.parse(history[0].date) >= WEEK_MS
 
   // Active spot: the hovered one, else the forecast (or the latest reading)
   const index = Math.min(active ?? lastIndex, lastIndex)
@@ -236,27 +242,29 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
         </div>
 
         {/* Time Range Pills */}
-        <ToggleGroup
-          aria-label="Time range"
-          value={[range]}
-          onValueChange={(next) => {
-            if (next[0]) {
-              setRange(next[0] as Range)
-              setActive(null)
-            }
-          }}
-          className="max-w-full overflow-x-auto rounded-full bg-muted p-1"
-        >
-          {Object.keys(ranges).map((r) => (
-            <ToggleGroupItem
-              key={r}
-              value={r}
-              className="h-9 min-w-13 rounded-full px-4 text-sm aria-pressed:bg-background aria-pressed:font-semibold aria-pressed:shadow-sm"
-            >
-              {r}
-            </ToggleGroupItem>
-          ))}
-        </ToggleGroup>
+        {ranged && (
+          <ToggleGroup
+            aria-label="Time range"
+            value={[range]}
+            onValueChange={(next) => {
+              if (next[0]) {
+                setRange(next[0] as Range)
+                setActive(null)
+              }
+            }}
+            className="max-w-full overflow-x-auto rounded-full bg-muted p-1"
+          >
+            {Object.keys(ranges).map((r) => (
+              <ToggleGroupItem
+                key={r}
+                value={r}
+                className="h-9 min-w-13 rounded-full px-4 text-sm aria-pressed:bg-background aria-pressed:font-semibold aria-pressed:shadow-sm"
+              >
+                {r}
+              </ToggleGroupItem>
+            ))}
+          </ToggleGroup>
+        )}
       </div>
 
       {/* Trend Chart */}
@@ -276,7 +284,7 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
           <CartesianGrid vertical={false} />
           <XAxis
             dataKey="date"
-            ticks={[firstDate, latestDate]}
+            ticks={[...new Set([firstDate, latestDate])]}
             tickLine={false}
             axisLine={false}
             tickMargin={10}

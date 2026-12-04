@@ -1,3 +1,7 @@
+import { cacheLife } from "next/cache"
+
+// Data calls are cached for a minute (Google readings sync hourly), so going back
+// and forth between the map and dashboard doesn't wait on the API again.
 const API_URL = process.env.API_URL ?? "http://localhost:5000"
 
 export type County = {
@@ -38,6 +42,8 @@ export type ZipResult = {
 }
 
 export async function getZip(zip: string): Promise<ZipResult | null> {
+  "use cache"
+  cacheLife("minutes")
   const response = await fetch(`${API_URL}/api/zip/${encodeURIComponent(zip)}`)
 
   if (response.status === 400 || response.status === 404) return null
@@ -46,6 +52,8 @@ export async function getZip(zip: string): Promise<ZipResult | null> {
 }
 
 export async function getCounties(): Promise<County[]> {
+  "use cache"
+  cacheLife("minutes")
   const response = await fetch(`${API_URL}/api/counties`)
   if (!response.ok) throw new Error(`API returned ${response.status}`)
   return response.json()
@@ -53,6 +61,8 @@ export async function getCounties(): Promise<County[]> {
 
 /* one county's latest reading, or null if the API has no data for it */
 export async function getCounty(countyCode: number): Promise<County | null> {
+  "use cache"
+  cacheLife("minutes")
   const response = await fetch(`${API_URL}/api/counties/${countyCode}`)
   if (response.status === 404) return null
   if (!response.ok) throw new Error(`API returned ${response.status}`)
@@ -63,6 +73,8 @@ export async function getCounty(countyCode: number): Promise<County | null> {
 export async function getForecast(
   countyCode: number,
 ): Promise<Forecast | null> {
+  "use cache"
+  cacheLife("minutes")
   const response = await fetch(`${API_URL}/api/counties/${countyCode}/forecast`)
   if (response.status === 404) return null
   if (!response.ok) throw new Error(`API returned ${response.status}`)
@@ -83,6 +95,8 @@ export async function getHistory(
   countyCode: number,
   start = "2015-01-01",
 ): Promise<HistoryPoint[]> {
+  "use cache"
+  cacheLife("minutes")
   const response = await fetch(
     `${API_URL}/api/counties/${countyCode}/history?start=${start}`,
   )
@@ -106,6 +120,8 @@ export async function getPollutants(
   countyCode: number,
   days = 1826,
 ): Promise<PollutantHistory | null> {
+  "use cache"
+  cacheLife("minutes")
   const response = await fetch(
     `${API_URL}/api/counties/${countyCode}/pollutants?days=${days}`,
   )
@@ -128,6 +144,8 @@ export async function getMapPoints(): Promise<{
   date: string
   sites: MonitorReading[]
 } | null> {
+  "use cache"
+  cacheLife("minutes")
   const response = await fetch(`${API_URL}/api/map`)
   if (response.status === 404) return null
   if (!response.ok) throw new Error(`API returned ${response.status}`)

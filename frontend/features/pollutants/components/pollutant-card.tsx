@@ -1,4 +1,4 @@
-import { ChangeChip, signed } from "@/features/air-quality"
+import { ChangeChip } from "@/features/air-quality"
 import type { PollutantPoint } from "@/lib/api"
 import { aqiColor, getCategory } from "@/lib/aqi"
 import { formatApiDate } from "@/lib/utils"
@@ -63,7 +63,7 @@ export function PollutantCard({ name, points, main }: PollutantCardProps) {
             className="px-1.5 py-0.5 text-xs"
           />
           <span>
-            {signed(latest.aqi - previous.aqi)} since{" "}
+            since{" "}
             {formatApiDate(previous.date, { month: "short", day: "numeric" })}
           </span>
         </p>

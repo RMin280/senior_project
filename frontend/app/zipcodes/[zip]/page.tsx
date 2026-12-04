@@ -75,8 +75,7 @@ export default async function ZipCodePage({
     : `/map/${zip}`
 
   return (
-    // Geist throughout, like the Sylphio design (the rest of the app is still JetBrains Mono)
-    <div className="flex min-h-screen flex-col bg-background font-display">
+    <div className="flex min-h-screen flex-col bg-background">
       <main className="flex flex-col">
         {/* Hero: the pill nav, then the reading card. On wide screens the map fills the
             hero from just inside the card's edge to the window's, under the nav and card,
@@ -85,7 +84,7 @@ export default async function ZipCodePage({
           aria-label="Air quality forecast"
           className="relative bg-linear-to-b from-sky to-background lg:min-h-[46rem]"
         >
-          <Navbar pill className="relative z-20" />
+          <Navbar className="relative z-20" />
           <div className="mx-auto grid max-w-6xl gap-4 px-4 pt-4 pb-12 lg:grid-cols-[28rem_1fr] lg:items-start lg:px-8 lg:pt-10 lg:pb-16">
             <div className="relative z-10 flex flex-col items-start gap-4">
               <AqiCard
@@ -109,16 +108,21 @@ export default async function ZipCodePage({
               <div className="h-[22rem] lg:h-full">
                 <AqiHeatmap
                   sites={points?.sites ?? []}
-                  pin={{ lat: result.zip_lat, lon: result.zip_lon, label: zip }}
+                  pin={{
+                    lat: result.zip_lat,
+                    lon: result.zip_lon,
+                    label: zip,
+                    countyCode: result.county.county_code,
+                  }}
                   selected={view.site}
                   plain
                 />
               </div>
               <figcaption className="mt-2 text-right text-xs text-muted-foreground lg:absolute lg:right-8 lg:bottom-6 lg:mt-0">
                 {points
-                  ? `Monitor readings on ${formatApiDate(points.date, { month: "short", day: "numeric" })}. `
+                  ? `Readings for ${formatApiDate(points.date, { month: "short", day: "numeric" })}. `
                   : ""}
-                Shading blends between monitors.
+                Shading blends between them.
               </figcaption>
             </figure>
           </div>
@@ -126,7 +130,10 @@ export default async function ZipCodePage({
 
         <ForecastSection days={days} history={history} />
 
-        <PollutantsSection data={pollutants} />
+        <PollutantsSection
+          data={pollutants}
+          latestDate={view.county.latest_date}
+        />
 
         <HistorySection history={history} forecastDays={days} />
       </main>
@@ -134,8 +141,9 @@ export default async function ZipCodePage({
       <footer className="mt-16 border-t">
         <div className="mx-auto flex max-w-6xl flex-wrap justify-between gap-x-6 gap-y-2 px-4 pt-7 pb-10 text-xs text-muted-foreground lg:px-8">
           <span>
-            Data from the U.S. EPA: AirNow for current readings, AQS for
-            history. Forecasts are model estimates.
+            Current readings from Google&apos;s Air Quality API, averaged over
+            the day. History and per-pollutant readings from the U.S. EPA (AQS
+            and AirNow). Forecasts are model estimates.
           </span>
           <Link
             href="/accuracy"
@@ -176,21 +184,25 @@ async function monitorView(monitor: MonitorReading) {
     site: monitor.site,
     countyCode: code,
     county,
-    // Site codes smaller, right after the name, like the map's side panel
-    place: (
-      <>
-        {name}
-        {codes && (
-          <>
-            {" "}
-            <span className="text-sm font-normal whitespace-nowrap text-muted-foreground">
-              {codes}
-            </span>
-          </>
-        )}
-        , {county.county_name} County
-      </>
-    ),
+    // A county's own reading is named after the county: don't say it twice
+    place:
+      name === `${county.county_name} County` ? (
+        `${name}, TX`
+      ) : (
+        // Site codes smaller, right after the name, like the map's side panel
+        <>
+          {name}
+          {codes && (
+            <>
+              {" "}
+              <span className="text-sm font-normal whitespace-nowrap text-muted-foreground">
+                {codes}
+              </span>
+            </>
+          )}
+          , {county.county_name} County
+        </>
+      ),
     aqi: county.latest_aqi,
     measured: `Latest reading ${county.latest_aqi} on ${formatApiDate(county.latest_date)}, ${county.county_name} County.`,
     forecast,

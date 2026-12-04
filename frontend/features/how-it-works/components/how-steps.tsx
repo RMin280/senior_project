@@ -8,8 +8,8 @@ import { Section } from "@/components/layout/section"
 const steps = [
   {
     Icon: BroadcastIcon,
-    title: "Monitors measure the air",
-    text: "Government air monitors across Texas measure ozone and fine and coarse particles (PM2.5 and PM10). AirNow posts each day's readings the next morning, and the EPA's archive goes back to 2015.",
+    title: "We read the air",
+    text: "Google's Air Quality API gives an hourly reading for every Texas county. For the past, government monitors' daily readings of ozone and fine and coarse particles (PM2.5 and PM10) go back to 2015.",
   },
   {
     Icon: CloudSunIcon,
@@ -23,13 +23,13 @@ const steps = [
   },
 ]
 
-/** The three steps from monitor readings to a forecast. */
+/** The three steps from air readings to a forecast. */
 export function HowSteps() {
   return (
     <Section
       id="steps"
-      title="From monitors to a forecast"
-      description="The same three steps, for every Texas county with an air monitor."
+      title="From readings to a forecast"
+      description="The same three steps, for every Texas county."
     >
       <ol className="mt-8 grid gap-4 sm:grid-cols-3">
         {steps.map(({ Icon, title, text }, i) => (

@@ -11,6 +11,7 @@ ROOT = Path(__file__).resolve().parents[1]
 load_dotenv(ROOT / "backend" / ".env")
 sys.path.insert(0, str(ROOT / "model" / "src"))
 from config import aqi_category  # noqa: E402
+from app.database import pollutant_name  # noqa: E402
 
 GOOGLE_URL = "https://airquality.googleapis.com/v1/currentConditions:lookup"
 
@@ -30,7 +31,8 @@ def parse_response(county_code, response):
         "aqi": aqi,
         "category": aqi_category(aqi) if usa_index else (
             selected_index.get("category") or aqi_category(aqi)),
-        "dominant_pollutant": selected_index.get("dominantPollutant"),
+        # As the EPA data names it ("PM2.5", not "pm25"), so the model's features match
+        "dominant_pollutant": pollutant_name(selected_index.get("dominantPollutant")),
         "indexes": indexes,
         "pollutants": response.get("pollutants", []),
     }

@@ -2,24 +2,24 @@ import { Section } from "@/components/layout/section"
 
 const notes = [
   {
-    title: "Not every county has a monitor.",
-    text: "If yours doesn't, Sylph uses the nearest county that does, and the map's side panel says which one.",
+    title: "Every county has a current reading.",
+    text: "Current readings come from Google's Air Quality API, which estimates the air for every county, including the many without a monitor.",
   },
   {
-    title: "A county's AQI is its worst reading.",
-    text: "Like the EPA, we take the highest reading from any monitor in the county, for whichever pollutant is worst that day.",
+    title: "Today's number is an average so far.",
+    text: "Google's readings are hourly. A day's AQI is the average of its hours, so today's can move until the day is over.",
+  },
+  {
+    title: "Past days use the worst monitor reading.",
+    text: "Before Google's readings, a county's AQI is the highest reading from any of its monitors, for whichever pollutant was worst that day, like the EPA's.",
   },
   {
     title: "Monitors measure different things.",
     text: "Some only measure ozone, so a county may show one or two pollutants instead of all three.",
   },
   {
-    title: "Colors between monitors are estimates.",
-    text: "The map blends the readings of the nearest monitors and fades out where none are close. The dots are the actual readings.",
-  },
-  {
-    title: "Readings are a day behind.",
-    text: "AirNow posts each day's numbers the next morning, so the newest reading is from yesterday and the forecast is for the day after it.",
+    title: "Colors between dots are blended.",
+    text: "The map blends the nearest counties' readings and fades out where none are close. The dots are the readings themselves.",
   },
 ]
 
@@ -39,6 +39,13 @@ export function FinePrintSection() {
       </dl>
       <p className="mt-10 text-sm text-muted-foreground">
         Data from{" "}
+        <a
+          href="https://developers.google.com/maps/documentation/air-quality"
+          className={LINK}
+        >
+          Google&apos;s Air Quality API
+        </a>{" "}
+        (current readings),{" "}
         <a
           href="https://aqs.epa.gov/aqsweb/airdata/download_files.html"
           className={LINK}

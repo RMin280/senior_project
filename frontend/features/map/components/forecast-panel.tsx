@@ -12,8 +12,8 @@ type ForecastPanelProps = {
   title: string
   /* smaller text after the title, e.g. a monitor's site codes */
   titleNote?: string
-  /* line under the title, e.g. the county */
-  place: string
+  /* line under the title, e.g. the county; left out when the title already says it */
+  place?: string
   county: County
   forecast: Forecast | null
   pollutants: PollutantHistory | null
@@ -64,7 +64,7 @@ export function ForecastPanel({
             </>
           )}
         </h1>
-        <p className="mt-2 text-sm text-muted-foreground">{place}</p>
+        {place && <p className="mt-2 text-sm text-muted-foreground">{place}</p>}
       </header>
 
       {/* Spaced in two groups (the forecast with what it means, then the scale with its
@@ -87,11 +87,11 @@ export function ForecastPanel({
         {/* The chip sits beside the number on its baseline, and wraps under it when the name is long */}
         <div className="mt-4 flex flex-wrap items-baseline justify-between gap-3">
           <div className="flex items-start gap-2.5">
-            {/* 80px, a step up from text-7xl; the smaller description below pays for the height */}
-            <span className="font-display text-[5rem] leading-none font-light tracking-tighter tabular-nums">
+            {/* 128px, the same size as the dashboard's reading card */}
+            <span className="font-display text-9xl leading-none font-light tracking-tighter tabular-nums">
               {aqi}
             </span>
-            <span className="mt-2 text-sm leading-tight font-medium text-muted-foreground">
+            <span className="mt-5 text-sm leading-tight font-medium text-muted-foreground">
               US
               <br />
               AQI
@@ -111,7 +111,7 @@ export function ForecastPanel({
         </p>
       </section>
 
-      <PollutantSparklines data={pollutants} />
+      <PollutantSparklines data={pollutants} latestDate={county.latest_date} />
 
       {children}
 

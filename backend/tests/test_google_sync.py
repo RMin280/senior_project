@@ -17,7 +17,7 @@ def test_google_reading_prefers_us_epa_index():
     assert reading["county_code"] == 113
     assert reading["aqi"] == 51
     assert reading["category"] == "Moderate"
-    assert reading["dominant_pollutant"] == "pm25"
+    assert reading["dominant_pollutant"] == "PM2.5"
     assert reading["observed_at"].isoformat() == "2026-12-03T20:00:00+00:00"
 
 

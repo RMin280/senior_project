@@ -17,7 +17,7 @@ export default function Home() {
         <ZipSearch />
       </main>
       <footer className="px-6 pb-4 text-xs text-muted-foreground">
-        Data from the U.S. EPA
+        Data from Google&apos;s Air Quality API and the U.S. EPA
       </footer>
     </div>
   )

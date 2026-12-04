@@ -35,7 +35,6 @@ export default async function MapPage({
   if (!result) notFound()
   const monitor = points?.sites.find((s) => s.site === site)
   const monitorView = monitor ? await monitorPanel(monitor, zip) : null
-  const panel = monitorView ?? (await zipPanel(result))
   // The closest other monitored counties to the picked monitor, or to the ZIP
   const from =
     monitor && monitorView
@@ -45,27 +44,34 @@ export default async function MapPage({
           lon: result.zip_lon,
           countyCode: result.county.county_code,
         }
-  const nearby = await withPrevious(nearestCounties(counties, from))
-  const pin = { lat: result.zip_lat, lon: result.zip_lon, label: zip }
+  // Independent, so fetched side by side
+  const [panel, nearby] = await Promise.all([
+    monitorView ?? zipPanel(result),
+    withPrevious(nearestCounties(counties, from)),
+  ])
+  const pin = {
+    lat: result.zip_lat,
+    lon: result.zip_lon,
+    label: zip,
+    countyCode: result.county.county_code,
+  }
 
   return (
     <div className="flex h-dvh flex-col">
-      {/* z-index above the map's layers (but below its overlays) so the shadow falls on the map */}
-      <Navbar className="relative z-[999] shadow-overlay" />
-      <main className="relative flex-1 overflow-hidden max-lg:overflow-y-auto">
-        <div className="absolute inset-0 max-lg:relative max-lg:h-[55vh]">
-          <AqiHeatmap
-            sites={points?.sites ?? []}
-            pin={pin}
-            selected={monitorView ? monitor?.site : undefined}
-          />
+      {/* The map comes last in the page so the keyboard reaches the search and the panel
+          before its many dots; on phones `order-first` still shows it on top */}
+      <main className="relative flex-1 overflow-hidden max-lg:flex max-lg:flex-col max-lg:overflow-y-auto">
+        {/* Overlays: the nav and search floating on the map's top edge (no bar above it),
+            the legend at the bottom. The nav is centered on the page: stacked over the search
+            on phones; in a 3-column grid (empty, nav, search) on wide screens. In between
+            (lg) the page is too narrow to center it clear of the panel, so it sits beside it. */}
+        <div className="pointer-events-none absolute top-4 right-4 left-4 z-[1000] flex flex-col items-center gap-2 lg:left-[432px] lg:flex-row lg:items-start lg:justify-between xl:left-4 xl:grid xl:grid-cols-[1fr_auto_1fr]">
+          <Navbar className="pointer-events-auto p-0 xl:col-start-2" />
+          <div className="flex w-full justify-center lg:w-auto lg:flex-1 lg:justify-end xl:col-start-3">
+            <MapSearch />
+          </div>
         </div>
-
-        {/* Overlays: search (top right), legend (bottom left of the map) */}
-        <div className="pointer-events-none absolute top-4 right-4 left-4 z-[1000] flex justify-end lg:left-auto">
-          <MapSearch />
-        </div>
-        <div className="pointer-events-none absolute right-4 bottom-8 z-[1000] max-lg:top-[calc(55vh-5rem)] max-lg:right-auto max-lg:bottom-auto max-lg:left-4 lg:right-16">
+        <div className="pointer-events-none absolute right-4 bottom-8 z-[1000] max-lg:top-[calc(55vh-5rem)] max-lg:right-auto max-lg:bottom-auto max-lg:left-4">
           <HeatmapLegend
             date={
               points
@@ -75,10 +81,18 @@ export default async function MapPage({
           />
         </div>
 
-        <div className="z-[1000] p-4 lg:absolute lg:top-4 lg:bottom-4 lg:left-4 lg:w-[400px] lg:overflow-x-hidden lg:overflow-y-auto lg:p-0">
+        <div className="z-[1000] p-4 max-lg:shrink-0 lg:absolute lg:top-4 lg:bottom-4 lg:left-4 lg:w-[400px] lg:overflow-x-hidden lg:overflow-y-auto lg:p-0">
           <ForecastPanel {...panel}>
             <NearbyList places={nearby} />
           </ForecastPanel>
+        </div>
+
+        <div className="absolute inset-0 max-lg:relative max-lg:order-first max-lg:h-[55vh] max-lg:shrink-0">
+          <AqiHeatmap
+            sites={points?.sites ?? []}
+            pin={pin}
+            selected={monitorView ? monitor?.site : undefined}
+          />
         </div>
       </main>
     </div>
@@ -112,10 +126,12 @@ async function monitorPanel(monitor: MonitorReading, zip: string) {
   if (!county) return null
   // The site codes show smaller, after the name
   const { name, codes } = splitMonitorName(monitor.site)
+  const place = `${county.county_name} County`
   return {
     title: name,
     titleNote: codes,
-    place: `${county.county_name} County`,
+    // A county's own reading is already titled with the county
+    place: name === place ? undefined : place,
     county,
     forecast,
     pollutants,
