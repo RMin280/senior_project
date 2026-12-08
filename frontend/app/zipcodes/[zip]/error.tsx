@@ -6,7 +6,7 @@ import { Button } from "@/components/ui/button"
 /* shows when api is down or server error */
 export default function ZipError({ retry }: { retry: () => void }) {
   return (
-    <div className="flex min-h-screen flex-col bg-linear-to-b from-sky to-background bg-size-[100%_40rem] bg-no-repeat">
+    <div className="atmosphere flex min-h-screen flex-col">
       <Navbar />
 
       <main className="mx-auto flex w-full max-w-md flex-col items-center px-4 pt-24 text-center">

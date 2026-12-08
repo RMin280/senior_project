@@ -1,26 +1,46 @@
 """PostgreSQL access for stored and realtime air-quality data."""
+import atexit
 from datetime import date, datetime
 
 import pandas as pd
 import psycopg
 from psycopg.rows import dict_row
+from psycopg_pool import ConnectionPool
 
 from config import aqi_category
+
+from .aqi import daily_pollutant_aqi, pollutant_name
+
+# Google's readings are hourly. A day's value is the average of that day's hours, by
+# Texas (Central) time, so one dusty hour doesn't stand in for the whole day and the
+# day doesn't roll over at 6pm (UTC midnight). El Paso's hour off doesn't matter here.
+LOCAL_DAY = "(observed_at AT TIME ZONE 'America/Chicago')::date"
+DAILY_FROM_HOURLY = f"""{LOCAL_DAY} AS date,
+           ROUND(AVG(aqi))::int AS aqi,
+           mode() WITHIN GROUP (ORDER BY dominant_pollutant) AS dominant_pollutant"""
 
 
 class AirQualityDatabase:
     def __init__(self, database_url):
         if not database_url:
             raise RuntimeError("DATABASE_URL is required for the air-quality API")
-        self.database_url = database_url
+        # Reuse connections: a new TLS connection to Supabase costs ~220ms, more
+        # than most queries. Opened on first use, so tests can stub connect().
+        self.pool = ConnectionPool(
+            database_url,
+            open=False,
+            min_size=1,
+            max_size=8,
+            kwargs={"row_factory": dict_row, "sslmode": "require", "connect_timeout": 10},
+            # The pooler can drop idle connections; check before handing one out
+            check=ConnectionPool.check_connection,
+        )
+        # Close before shutdown; the pool can't join its threads once Python is finalizing
+        atexit.register(self.pool.close)
 
     def connect(self):
-        return psycopg.connect(
-            self.database_url,
-            row_factory=dict_row,
-            sslmode="require",
-            connect_timeout=10,
-        )
+        self.pool.open()  # no-op once open
+        return self.pool.connection()
 
     def load_daily(self):
         with self.connect() as conn, conn.cursor() as cur:
@@ -65,33 +85,22 @@ class AirQualityDatabase:
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
                 f"""SELECT c.county_code, c.county_name, c.lat, c."long" AS lon,
-                       CASE WHEN r.observed_at IS NOT NULL
-                                 AND (d.date IS NULL OR r.observed_at::date >= d.date)
-                            THEN r.observed_at::date ELSE d.date END AS latest_date,
-                       CASE WHEN r.observed_at IS NOT NULL
-                                 AND (d.date IS NULL OR r.observed_at::date >= d.date)
+                       CASE WHEN r.date IS NOT NULL AND (d.date IS NULL OR r.date >= d.date)
+                            THEN r.date ELSE d.date END AS latest_date,
+                       CASE WHEN r.date IS NOT NULL AND (d.date IS NULL OR r.date >= d.date)
                             THEN r.aqi ELSE d.aqi END AS latest_aqi,
-                       CASE WHEN r.observed_at IS NOT NULL
-                                 AND (d.date IS NULL OR r.observed_at::date >= d.date)
-                            THEN r.category ELSE d.category END AS latest_category,
-                           (r.observed_at IS NOT NULL OR d.date >= CURRENT_DATE - 60)
+                           (r.date IS NOT NULL OR d.date >= CURRENT_DATE - 60)
                                AS has_forecast
                     FROM "Counties" c
                     LEFT JOIN LATERAL (
-                        SELECT observed_at, aqi, category
+                        SELECT {DAILY_FROM_HOURLY}
                         FROM google_realtime_readings
                         WHERE county_code = c.county_code
                           AND observed_at >= NOW() - INTERVAL '36 hours'
-                        ORDER BY observed_at DESC LIMIT 1
+                        GROUP BY 1 ORDER BY 1 DESC LIMIT 1
                     ) r ON TRUE
                     LEFT JOIN LATERAL (
-                        SELECT date, aqi, CASE
-                            WHEN aqi <= 50 THEN 'Good'
-                            WHEN aqi <= 100 THEN 'Moderate'
-                            WHEN aqi <= 150 THEN 'Unhealthy for Sensitive Groups'
-                            WHEN aqi <= 200 THEN 'Unhealthy'
-                            WHEN aqi <= 300 THEN 'Very Unhealthy'
-                            ELSE 'Hazardous' END AS category
+                        SELECT date, aqi
                         FROM aqi_metrics
                         WHERE county_code = c.county_code
                         ORDER BY date DESC LIMIT 1
@@ -115,7 +124,8 @@ class AirQualityDatabase:
             "lon": round(float(row["lon"]), 4),
             "latest_date": latest_date,
             "latest_aqi": int(row["latest_aqi"]) if row["latest_aqi"] is not None else None,
-            "latest_category": row["latest_category"],
+            "latest_category": (aqi_category(row["latest_aqi"])
+                                if row["latest_aqi"] is not None else None),
             "has_forecast": bool(row["has_forecast"]),
         }
 
@@ -132,23 +142,15 @@ class AirQualityDatabase:
     def history(self, code, start=None, end=None):
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
-                """WITH readings AS (
+                f"""WITH readings AS (
                        SELECT date, aqi, defining_parameter AS driver,
                               FALSE AS is_realtime, NULL::timestamptz AS observed_at
                        FROM aqi_metrics WHERE county_code = %s
                        UNION ALL
-                       SELECT date, aqi, dominant_pollutant, TRUE, observed_at
-                       FROM (
-                           SELECT (observed_at AT TIME ZONE 'UTC')::date AS date,
-                                  aqi, dominant_pollutant, observed_at,
-                                  ROW_NUMBER() OVER (
-                                      PARTITION BY (observed_at AT TIME ZONE 'UTC')::date
-                                      ORDER BY observed_at DESC
-                                  ) AS day_rank
-                           FROM google_realtime_readings
-                           WHERE county_code = %s
-                       ) AS realtime_by_day
-                       WHERE day_rank = 1
+                       SELECT {DAILY_FROM_HOURLY}, TRUE, MAX(observed_at)
+                       FROM google_realtime_readings
+                       WHERE county_code = %s
+                       GROUP BY 1
                    ), deduplicated AS (
                        SELECT DISTINCT ON (date) date, aqi, driver
                        FROM readings
@@ -172,12 +174,16 @@ class AirQualityDatabase:
             "end": end_day.strftime("%Y-%m-%d"),
             "points": [
                 {"date": row["date"].strftime("%Y-%m-%d"), "aqi": int(row["aqi"]),
-                 "category": aqi_category(row["aqi"]), "driver": row["driver"]}
+                 "category": aqi_category(row["aqi"]),
+                 "driver": pollutant_name(row["driver"])}
                 for row in rows
             ],
         }
 
     def pollutant_history(self, code, days):
+        """Daily AQI per pollutant for the last `days` days: the county's EPA monitors
+        (AirNow) where it has them, and estimates from Google's hourly readings for every
+        county, which take over on the days they cover."""
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
                 """SELECT date, pollutant, aqi
@@ -188,24 +194,57 @@ class AirQualityDatabase:
                    ORDER BY date, pollutant""",
                 (code, code, days),
             )
-            rows = cur.fetchall()
+            monitors = cur.fetchall()
+            cur.execute(
+                f"""SELECT {LOCAL_DAY} AS date, aqi, dominant_pollutant, pollutants
+                    FROM google_realtime_readings
+                    WHERE county_code = %s
+                      AND observed_at >= NOW() - make_interval(days => %s)
+                    ORDER BY observed_at""",
+                (code, days),
+            )
+            estimated = daily_pollutant_aqi(cur.fetchall())
+
+        by_name = {}
+        for row in monitors:
+            by_name.setdefault(row["pollutant"], {})[row["date"]] = int(row["aqi"])
+        for day, found in estimated.items():
+            for name, aqi in found["aqi"].items():
+                by_name.setdefault(name, {})[day] = aqi
+        newest = max((d for points in by_name.values() for d in points), default=None)
         series, latest = {}, {}
-        for row in rows:
-            point = {"date": row["date"].strftime("%Y-%m-%d"), "aqi": int(row["aqi"])}
-            series.setdefault(row["pollutant"], []).append(point)
-            latest[row["pollutant"]] = point
-        return {"county_code": code, "pollutants": series, "latest": latest}
+        for name, points in by_name.items():
+            kept = [{"date": d.strftime("%Y-%m-%d"), "aqi": aqi}
+                    for d, aqi in sorted(points.items())
+                    if (newest - d).days < days]
+            if kept:
+                series[name] = kept
+                latest[name] = kept[-1]
+        return {
+            "county_code": code,
+            "pollutants": series,
+            "latest": latest,
+            # The first day estimated from Google rather than measured by monitors
+            "estimated_from": (min(estimated).strftime("%Y-%m-%d")
+                               if estimated else None),
+            # The pollutant setting the newest day's AQI, when that day is Google's
+            "main": estimated[newest]["main"] if newest in estimated else None,
+        }
 
     def map_points(self):
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
-                """SELECT DISTINCT ON (c.county_code)
-                           c.county_name, c.lat, c."long" AS lon, r.observed_at,
+                f"""SELECT DISTINCT ON (c.county_code)
+                           c.county_name, c.lat, c."long" AS lon, r.date,
                            r.aqi, r.dominant_pollutant, c.county_code
-                   FROM google_realtime_readings r
+                   FROM (
+                       SELECT county_code, {DAILY_FROM_HOURLY}
+                       FROM google_realtime_readings
+                       WHERE observed_at >= NOW() - INTERVAL '36 hours'
+                       GROUP BY county_code, 2
+                   ) r
                    JOIN "Counties" c USING (county_code)
-                   WHERE r.observed_at >= NOW() - INTERVAL '36 hours'
-                   ORDER BY c.county_code, r.observed_at DESC"""
+                   ORDER BY c.county_code, r.date DESC"""
             )
             rows = cur.fetchall()
             if not rows:
@@ -219,7 +258,7 @@ class AirQualityDatabase:
                 rows = cur.fetchall()
         if not rows:
             return None
-        latest = max(row.get("observed_at") or row.get("date") for row in rows)
+        latest = max(row["date"] for row in rows)
         return {
             "date": latest.strftime("%Y-%m-%d"),
             "sites": [
@@ -228,7 +267,8 @@ class AirQualityDatabase:
                     "lat": round(float(row["lat"]), 4),
                     "lon": round(float(row["lon"]), 4),
                     "aqi": int(row["aqi"]),
-                    "pollutant": row.get("dominant_pollutant") or row.get("pollutant") or "",
+                    "pollutant": pollutant_name(
+                        row.get("dominant_pollutant") or row.get("pollutant") or ""),
                     "county_code": int(row["county_code"]),
                 }
                 for row in rows
@@ -273,26 +313,35 @@ class AirQualityDatabase:
             if not inserted:
                 return False
 
+            # Today's daily row (what the forecast model reads) is the average of today's
+            # hours so far, not the latest hour. Past days are left alone.
             cur.execute(
-                """INSERT INTO aqi_metrics
+                f"""INSERT INTO aqi_metrics
                        (county_name, county_code, date, aqi, category, defining_parameter)
-                   SELECT c.county_name, %s,
-                          (%s::timestamptz AT TIME ZONE 'UTC')::date,
-                          %s, %s, %s
+                   SELECT c.county_name, c.county_code, d.date, d.aqi,
+                          CASE WHEN d.aqi <= 50 THEN 'Good'
+                               WHEN d.aqi <= 100 THEN 'Moderate'
+                               WHEN d.aqi <= 150 THEN 'Unhealthy for Sensitive Groups'
+                               WHEN d.aqi <= 200 THEN 'Unhealthy'
+                               WHEN d.aqi <= 300 THEN 'Very Unhealthy'
+                               ELSE 'Hazardous' END,
+                          d.dominant_pollutant
                    FROM "Counties" c
+                   CROSS JOIN LATERAL (
+                       SELECT {DAILY_FROM_HOURLY}
+                       FROM google_realtime_readings
+                       WHERE county_code = c.county_code
+                         AND {LOCAL_DAY} = (%s::timestamptz AT TIME ZONE 'America/Chicago')::date
+                       GROUP BY 1
+                   ) d
                    WHERE c.county_code = %s
-                     AND (%s::timestamptz AT TIME ZONE 'UTC')::date
-                         >= (NOW() AT TIME ZONE 'UTC')::date
+                     AND d.date >= (NOW() AT TIME ZONE 'America/Chicago')::date
                    ON CONFLICT (county_code, date) DO UPDATE SET
                        county_name = EXCLUDED.county_name,
                        aqi = EXCLUDED.aqi,
                        category = EXCLUDED.category,
                        defining_parameter = EXCLUDED.defining_parameter
-                   WHERE EXCLUDED.date >= (NOW() AT TIME ZONE 'UTC')::date""",
-                (
-                    reading["county_code"], reading["observed_at"], reading["aqi"],
-                    reading["category"], reading["dominant_pollutant"],
-                    reading["county_code"], reading["observed_at"],
-                ),
+                   WHERE EXCLUDED.date >= (NOW() AT TIME ZONE 'America/Chicago')::date""",
+                (reading["observed_at"], reading["county_code"]),
             )
             return True
