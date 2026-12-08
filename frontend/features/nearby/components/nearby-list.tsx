@@ -1,3 +1,4 @@
+import Link from "next/link"
 import { ChangeChip } from "@/features/air-quality"
 import { getHistory, type County } from "@/lib/api"
 import { aqiColor, getCategory } from "@/lib/aqi"
@@ -40,6 +41,8 @@ export function withPrevious(places: ReturnType<typeof nearestCounties>) {
 type NearbyPlace = ReturnType<typeof nearestCounties>[number] & {
   /* the county's reading before its latest one, for the up/down chip */
   previous?: number
+  /* opens this county on the map; without one the row isn't a link */
+  href?: string
 }
 
 /** Nearby counties' latest AQI and how it moved, like a stock quote's "Related" list. */
@@ -56,13 +59,11 @@ export function NearbyList({ places }: { places: NearbyPlace[] }) {
         Nearby
       </h2>
       <ul className="divide-y">
-        {places.map(({ county, miles, previous }) => {
+        {places.map(({ county, miles, previous, href }) => {
           const category = getCategory(county.latest_aqi)
-          return (
-            <li
-              key={county.county_code}
-              className="flex items-center justify-between gap-3 py-2.5"
-            >
+          const row = "flex items-center justify-between gap-3 py-2.5"
+          const content = (
+            <>
               <div className="min-w-0">
                 <p className="truncate text-sm font-medium">
                   {county.county_name} County
@@ -79,6 +80,22 @@ export function NearbyList({ places }: { places: NearbyPlace[] }) {
               </div>
               {previous !== undefined && (
                 <ChangeChip from={previous} to={county.latest_aqi} />
+              )}
+            </>
+          )
+          return (
+            <li key={county.county_code}>
+              {href ? (
+                // Bleeds into the panel's padding so the hover fill has room around the text
+                <Link
+                  href={href}
+                  scroll={false}
+                  className={`${row} -mx-2 rounded-lg px-2 hover:bg-muted`}
+                >
+                  {content}
+                </Link>
+              ) : (
+                <div className={row}>{content}</div>
               )}
             </li>
           )

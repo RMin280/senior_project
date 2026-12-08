@@ -82,7 +82,20 @@ export default async function MapPage({
 
         <div className="z-[1000] p-4 max-lg:shrink-0 lg:absolute lg:top-4 lg:bottom-4 lg:left-4 lg:w-[400px] lg:overflow-x-hidden lg:overflow-y-auto lg:p-0">
           <ForecastPanel {...panel}>
-            <NearbyList places={nearby} />
+            <NearbyList
+              places={nearby.map((place) => {
+                // Opens the county like clicking its dot on the map
+                const dot = points?.sites.find(
+                  (s) => s.county_code === place.county.county_code,
+                )
+                return {
+                  ...place,
+                  href: dot
+                    ? `/map/${zip}?site=${encodeURIComponent(dot.site)}`
+                    : undefined,
+                }
+              })}
+            />
           </ForecastPanel>
         </div>
 
