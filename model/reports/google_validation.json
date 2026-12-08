@@ -1,0 +1,47 @@
+{
+  "county_days": 877,
+  "counties": 41,
+  "first_day": "2026-11-05",
+  "last_day": "2026-12-02",
+  "methods": {
+    "epa_style": {
+      "pearson_r": 0.643,
+      "mean_difference": 6.47,
+      "mae": 8.33,
+      "within_10_pct": 69.3,
+      "same_category_pct": 81.8
+    },
+    "hourly_mean": {
+      "pearson_r": 0.568,
+      "mean_difference": 3.92,
+      "mae": 9.47,
+      "within_10_pct": 64.8,
+      "same_category_pct": 82.7
+    },
+    "hourly_median": {
+      "pearson_r": 0.55,
+      "mean_difference": 3.81,
+      "mae": 9.72,
+      "within_10_pct": 62.6,
+      "same_category_pct": 80.2
+    },
+    "hourly_max": {
+      "pearson_r": 0.567,
+      "mean_difference": 9.68,
+      "mae": 11.11,
+      "within_10_pct": 56.3,
+      "same_category_pct": 70.7
+    }
+  },
+  "same_main_pollutant_pct": 63.3,
+  "per_county_r": {
+    "count": 41.0,
+    "mean": 0.658,
+    "std": 0.253,
+    "min": 0.089,
+    "25%": 0.514,
+    "50%": 0.674,
+    "75%": 0.896,
+    "max": 0.953
+  }
+}

@@ -1,3 +1,7 @@
+from datetime import date
+
+import pandas as pd
+
 from app.database import AirQualityDatabase
 
 
@@ -12,6 +16,10 @@ class FakeCursor:
         return False
 
     def execute(self, query, params=()):
+        self.queries.append(query)
+
+    def executemany(self, query, rows):
+        assert rows
         self.queries.append(query)
 
     def fetchall(self):
@@ -50,15 +58,26 @@ def test_database_queries_match_existing_schema_tables():
     database.pollutant_history(1, 7)
     database.map_points()
     database.zip("12345")
-    database.insert_realtime_if_new({
+    database.latest_reading_times()
+    database.hours_from(date(2026, 12, 3))
+    database.save_hours([{
         "county_code": 1,
         "observed_at": "2026-12-03T00:00:00Z",
         "aqi": 20,
         "category": "Good",
-        "dominant_pollutant": "pm25",
+        "dominant_pollutant": "PM2.5",
         "indexes": [],
         "pollutants": [],
-    })
+    }])
+    database.save_daily([(1, date(2026, 12, 3), 20, "PM2.5")])
+    database.save_weather(pd.DataFrame([{
+        "county_code": 1, "date": date(2026, 12, 4), "temperature_2m_max": 20.0,
+        "temperature_2m_min": 10.0, "precipitation_sum": 0.0, "wind_speed_10m_max": 12.0,
+        "wind_direction_10m_dominant": 181.6, "relative_humidity_2m_mean": None}]))
+    # Nothing to write: no query
+    database.save_hours([])
+    database.save_daily([])
+    database.save_weather(pd.DataFrame())
 
     sql = "\n".join(queries)
     assert "FROM aqi_metrics" in sql
@@ -69,5 +88,7 @@ def test_database_queries_match_existing_schema_tables():
     assert "FROM monitor_readings" in sql
     assert "FROM google_realtime_readings" in sql
     assert "INSERT INTO aqi_metrics" in sql
-    assert "WHERE EXCLUDED.date >=" in sql
+    assert "WHERE EXCLUDED.date >=" in sql  # monitor days are never overwritten
+    assert "INSERT INTO google_realtime_readings" in sql
+    assert 'INSERT INTO weather_metrics (county_code, "time"' in sql
     assert "FROM daily_air_quality" not in sql

@@ -1,6 +1,6 @@
-from datetime import date
+from datetime import date, datetime, timedelta, timezone
 
-from app.aqi import daily_pollutant_aqi, pollutant_aqi
+from app.aqi import daily_aqi, local_day, pollutant_aqi
 
 
 def test_band_edges_and_interpolation():
@@ -19,32 +19,42 @@ def test_off_the_scale_and_unknown():
     assert pollutant_aqi("pm25", None) is None
 
 
-def hour(day, aqi, main, **concentrations):
-    units = {"co": "PARTS_PER_BILLION", "o3": "PARTS_PER_BILLION",
-             "no2": "PARTS_PER_BILLION", "so2": "PARTS_PER_BILLION",
-             "pm25": "MICROGRAMS_PER_CUBIC_METER", "pm10": "MICROGRAMS_PER_CUBIC_METER"}
-    return {"date": day, "aqi": aqi, "dominant_pollutant": main,
-            "pollutants": [{"code": code, "concentration": {"value": value, "units": units[code]}}
-                           for code, value in concentrations.items()]}
+UNITS = {"co": "PARTS_PER_BILLION", "o3": "PARTS_PER_BILLION", "no2": "PARTS_PER_BILLION",
+         "so2": "PARTS_PER_BILLION", "pm25": "MICROGRAMS_PER_CUBIC_METER",
+         "pm10": "MICROGRAMS_PER_CUBIC_METER"}
+DEC4 = datetime(2026, 12, 4, 6, tzinfo=timezone.utc)  # midnight Dec 4, Central time
 
 
-def test_main_pollutant_takes_the_overall_aqi_and_others_stay_below_it():
-    day = date(2026, 12, 4)
-    # PM10's hourly concentration scores 124, but Google's overall index is 61
-    out = daily_pollutant_aqi([hour(day, 61, "PM10", pm10=202.1, pm25=7.72, co=164.52)])
-    assert out == {day: {"main": "PM10", "aqi": {"PM10": 61, "PM2.5": 43, "CO": 1}}}
+def hour(k, aqi=40, main="pm25", **concentrations):
+    return {"observed_at": DEC4 + timedelta(hours=k), "aqi": aqi, "dominant_pollutant": main,
+            "pollutants": [{"code": code, "concentration": {"value": v, "units": UNITS[code]}}
+                           for code, v in concentrations.items()]}
 
 
-def test_a_day_averages_its_hours():
-    day = date(2026, 12, 4)
-    out = daily_pollutant_aqi([
-        hour(day, 40, "pm25", pm25=6.0, o3=30),
-        hour(day, 60, "pm25", pm25=14.0, o3=50),
-    ])
-    # Ozone averages 40 ppb; the main pollutant takes the day's overall AQI, 50
-    assert out == {day: {"main": "PM2.5", "aqi": {"PM2.5": 50, "Ozone": 37}}}
+def test_days_are_central_time():
+    assert local_day(DEC4) == date(2026, 12, 4)
+    assert local_day(DEC4 - timedelta(hours=1)) == date(2026, 12, 3)
 
 
-def test_hours_without_pollutant_details_add_nothing():
-    assert daily_pollutant_aqi([{"date": date(2026, 12, 3), "aqi": 173,
-                                 "dominant_pollutant": "pm10", "pollutants": []}]) == {}
+def test_daily_aqi_uses_epa_averaging_windows():
+    # PM2.5 alternates 6 and 14 (24-hour mean 10 -> 53); ozone sits at 30 ppb except
+    # 8 straight hours at 60 (highest 8-hour mean 60 -> 67), so ozone sets the day
+    hours = [hour(k, pm25=6.0 if k % 2 else 14.0, o3=60 if 10 <= k < 18 else 30,
+                  co=400.0) for k in range(24)]
+    out = daily_aqi(hours)
+    assert out == {date(2026, 12, 4): {
+        "aqi": 67, "main": "Ozone", "hours": 24,
+        "pollutants": {"PM2.5": 53, "Ozone": 67, "CO": 5}}}
+
+
+def test_short_days_skip_incomplete_8_hour_windows():
+    # One hour: PM2.5 counts, ozone needs 6 of 8 hours for a window
+    out = daily_aqi([hour(0, pm25=12.0, o3=80)])
+    assert out[date(2026, 12, 4)]["pollutants"] == {"PM2.5": 56}
+
+
+def test_days_without_concentrations_average_googles_index():
+    out = daily_aqi([hour(0, 40, "pm25"), hour(1, 61, "o3"), hour(2, 50, "pm25"),
+                     {**hour(3, 30), "dominant_pollutant": None}])
+    assert out == {date(2026, 12, 4): {"aqi": 45, "main": "PM2.5", "pollutants": {},
+                                       "hours": 4}}
