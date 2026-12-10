@@ -8,10 +8,6 @@
     "frontend": {
       "root": "frontend",
       "framework": "nextjs"
-    },
-    "model": {
-      "root": "model",
-      "runtime": "python"
     }
   },
   "rewrites": [
