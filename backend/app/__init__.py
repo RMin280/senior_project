@@ -30,6 +30,8 @@ from .store import ROOT, DataStore
 from .database import AirQualityDatabase
 
 DEMO_DIR = ROOT / "backend" / "demo"
+if not DEMO_DIR.is_dir():
+    DEMO_DIR = ROOT / "demo"
 load_dotenv(ROOT / "backend" / ".env")
 
 DEFAULTS = {

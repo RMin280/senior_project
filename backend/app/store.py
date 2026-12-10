@@ -11,6 +11,8 @@ import numpy as np
 import pandas as pd
 
 ROOT = Path(__file__).resolve().parents[2]
+if not (ROOT / "model" / "src").is_dir():
+    ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "model" / "src"))
 
 from config import aqi_category  # noqa: E402  (model/src)
