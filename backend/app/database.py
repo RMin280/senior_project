@@ -27,7 +27,8 @@ class AirQualityDatabase:
         self.pool = ConnectionPool(
             database_url,
             open=False,
-            min_size=4,
+
+            min_size=1,
             max_size=8,
             kwargs={"row_factory": dict_row, "sslmode": "require", "connect_timeout": 10,
                     "autocommit": True, "keepalives": 1, "keepalives_idle": 30},
