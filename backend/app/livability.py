@@ -74,7 +74,10 @@ def county_summaries(aqi: pd.DataFrame) -> dict:
             "median_aqi": float(a.median()),
             "pct_good": round(float((a <= 50).mean()), 3),
             "pct_moderate": round(float(((a > 50) & (a <= 100)).mean()), 3),
-            "unhealthy_days_per_year": round(float((a > 100).sum()) / YEARS, 1),
+            # Per year of data actually covered, not per calendar year: a county with
+            # half its days missing would otherwise show half its unhealthy days (L4)
+            "unhealthy_days_per_year": round(
+                float((a > 100).sum()) / (len(recent) / (n_expected / YEARS)), 1),
             "worst_aqi": int(a.max()),
             "worst_months": [int(m) for m in monthly.sort_values(ascending=False).index[:2]],
             "monthly_mean_aqi": {int(m): round(float(v), 1) for m, v in monthly.items()},

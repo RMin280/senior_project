@@ -11,7 +11,10 @@ To stay free, a county is skipped if its newest stored hour is under 20 hours ol
 run. So running it by mistake many times a day costs nothing extra.
 
 Each run then recomputes the daily AQI (app.aqi.daily_aqi, EPA's daily method) for every
-day that got new hours and writes it to aqi_metrics, which the forecast model reads.
+day that got new hours (and the day before, whose last 8-hour windows end in them) and
+writes it to aqi_metrics, which the forecast model reads. Past days that still have fewer
+than MIN_DAY_HOURS hours are deleted, so a partial row written while the day was "today"
+never stays behind. Today's partial row is kept, but the API doesn't forecast from it.
 
     python sync_google_air_quality.py               # catch up since the last run
     python sync_google_air_quality.py --hours 720   # backfill the last 30 days
@@ -22,7 +25,7 @@ import math
 import os
 import sys
 import time
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 import pandas as pd
@@ -34,6 +37,7 @@ load_dotenv(ROOT / "backend" / ".env")
 sys.path.insert(0, str(ROOT / "model" / "src"))
 from config import aqi_category  # noqa: E402
 from app.aqi import daily_aqi, local_day, pollutant_name  # noqa: E402
+from app.database import LIVE_SINCE, MIN_DAY_HOURS  # noqa: E402  (one source of truth)
 
 GOOGLE_URL = "https://airquality.googleapis.com/v1/history:lookup"
 MAX_HOURS = 720   # Google keeps 30 days of history
@@ -107,12 +111,9 @@ def fetch_hours(session, api_key, lat, lon, hours):
         body["pageToken"] = token
 
 
-MIN_DAY_HOURS = 18  # EPA's 75% completeness rule; only today may be partial
-
-
 def daily_rows(hours_by_county, first_day, today):
     """(county_code, date, aqi, main pollutant) for every day from `first_day` on that
-    has enough hours."""
+    has enough hours (MIN_DAY_HOURS); today, still in progress, may be partial."""
     rows = []
     for code, hours in hours_by_county.items():
         for day, value in daily_aqi(hours).items():
@@ -121,10 +122,37 @@ def daily_rows(hours_by_county, first_day, today):
     return rows
 
 
+def incomplete_days(hours_by_county, first_day, today):
+    """(county_code, date) for past days from `first_day` on that still have fewer than
+    MIN_DAY_HOURS hours. An earlier run may have stored them while they were "today"
+    (partial); they must not stay behind as if they were complete days (A1)."""
+    return [(code, day)
+            for code, hours in hours_by_county.items()
+            for day, value in daily_aqi(hours).items()
+            if first_day <= day < today and value["hours"] < MIN_DAY_HOURS]
+
+
+def delete_daily(database, days):
+    """Delete the stored daily AQI for these (county_code, date) pairs. Only Google-owned
+    days (LIVE_SINCE on) are touched: before that the row may be a monitor value."""
+    days = [(int(code), day) for code, day in days if day >= LIVE_SINCE]
+    if not days:
+        return 0
+    with database.connect() as conn, conn.cursor() as cur:
+        cur.executemany("DELETE FROM aqi_metrics WHERE county_code = %s AND date = %s", days)
+    return len(days)
+
+
 def update_daily(database, first_day):
+    """Recompute and save every day from `first_day` on, and delete past days that are
+    still incomplete. Starts a day early: that day's last 8-hour ozone/CO windows start
+    in the evening and end in `first_day`'s first hours (EPA start-hour labeling)."""
     today = local_day(datetime.now(timezone.utc))
-    rows = daily_rows(database.hours_from(first_day), first_day, today)
+    first_day = first_day - timedelta(days=1)
+    hours = database.hours_from(first_day)
+    rows = daily_rows(hours, first_day, today)
     database.save_daily(rows)
+    delete_daily(database, incomplete_days(hours, first_day, today))
     return len(rows)
 
 

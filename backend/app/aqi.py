@@ -5,7 +5,8 @@ the concentration's band and interpolate the index linearly within it.
 """
 import math
 from collections import Counter, defaultdict
-from datetime import timedelta
+from datetime import datetime, time, timedelta, timezone
+from fractions import Fraction
 from statistics import mean
 from zoneinfo import ZoneInfo
 
@@ -39,29 +40,93 @@ BREAKPOINTS = {
 }
 
 
+# 1-hour ozone (ppb). EPA's 8-hour ozone table has no Hazardous band: above 200 ppb
+# (8-hour) the AQI comes from the 1-hour table instead (2024 Technical Assistance
+# Document for the Reporting of Daily Air Quality, Table 6 note). Undefined below 125 ppb.
+O3_1H_BREAKPOINTS = [(125, 164), (165, 204), (205, 404), (405, 604)]
+O3_1H_BANDS = AQI_BANDS[2:]
+O3_8H_TOP = BREAKPOINTS["o3"][1][-1][1]  # 200 ppb
+
+
+def _round_half_up(x):
+    """EPA rounds the index half up (72 ppb ozone -> 104.5 -> 105), not half to even."""
+    return math.floor(x + Fraction(1, 2))
+
+
+def _truncate(concentration, decimals):
+    """EPA truncates (not rounds) to the table's decimals; exact, so bands meet cleanly.
+    The tiny epsilon keeps float noise (e.g. 0.57 * 100 = 56.99999...) from dropping a step."""
+    scale = 10 ** decimals
+    return Fraction(math.floor(max(concentration, 0) * scale + 1e-9), scale)
+
+
+def _interpolate(c, table, bands):
+    """EPA's Equation 1 in exact arithmetic; None above the table's top breakpoint."""
+    for (c_lo, c_hi), (i_lo, i_hi) in zip(table, bands):
+        lo, hi = Fraction(str(c_lo)), Fraction(str(c_hi))
+        if c <= hi:
+            return _round_half_up(Fraction(i_hi - i_lo) / (hi - lo) * (c - lo) + i_lo)
+    return None
+
+
 def pollutant_aqi(code, concentration):
-    """EPA AQI for one pollutant's concentration, in the units above; None if unknown."""
+    """EPA AQI for one pollutant's concentration, in the units above; None if unknown.
+
+    Above a table's top breakpoint: PM2.5, PM10, CO, NO2 and SO2 report 500, the top of
+    the scale (EPA calls these "Beyond the AQI" and reports them as 500). 8-hour ozone
+    stops at 200 ppb = 300; daily_aqi() then switches to the 1-hour ozone table when it
+    has the hourly values (ozone_1h_aqi), and a lone 8-hour value is capped at 300.
+    """
     if code not in BREAKPOINTS or concentration is None:
         return None
     decimals, table = BREAKPOINTS[code]
-    scale = 10 ** decimals
-    c = math.floor(max(concentration, 0) * scale) / scale
-    for (c_lo, c_hi), (i_lo, i_hi) in zip(table, AQI_BANDS):
-        if c <= c_hi:
-            return round((i_hi - i_lo) / (c_hi - c_lo) * (c - c_lo) + i_lo)
-    return AQI_BANDS[len(table) - 1][1]
+    aqi = _interpolate(_truncate(concentration, decimals), table, AQI_BANDS)
+    return aqi if aqi is not None else AQI_BANDS[len(table) - 1][1]
+
+
+def ozone_1h_aqi(ppb):
+    """AQI from a 1-hour ozone value (ppb); None below 125 ppb, where it isn't defined."""
+    if ppb is None:
+        return None
+    c = _truncate(ppb, 0)
+    if c < O3_1H_BREAKPOINTS[0][0]:
+        return None
+    aqi = _interpolate(c, O3_1H_BREAKPOINTS, O3_1H_BANDS)
+    return aqi if aqi is not None else O3_1H_BANDS[-1][1]
 
 
 # How EPA turns each pollutant's hourly readings into a daily value: the window it
 # averages over (hours) and whether the day takes that window's mean or its highest value.
 DAILY_RULES = {"pm25": (24, "mean"), "pm10": (24, "mean"), "o3": (8, "max"),
                "co": (8, "max"), "no2": (1, "max"), "so2": (1, "max")}
+# EPA labels each 8-hour average by its START hour, and a day's 8-hour maximum is taken
+# over the windows that start in that day: 07:00-23:00 for ozone (the last ends 06:59
+# the next morning), all 24 hours for CO. Codes not listed use every hour of the day.
+WINDOW_START_HOURS = {"o3": range(7, 24)}
 CENTRAL = ZoneInfo("America/Chicago")
 
 
 def local_day(moment):
     """The Texas (Central) calendar day an hour belongs to. El Paso's hour off is ignored."""
     return moment.astimezone(CENTRAL).date()
+
+
+def _utc(moment):
+    if hasattr(moment, "to_pydatetime"):
+        moment = moment.to_pydatetime()
+    if moment.tzinfo is None:
+        moment = moment.replace(tzinfo=timezone.utc)
+    return moment.astimezone(timezone.utc)
+
+
+def _day_hours(day):
+    """Every hour that starts in Central day `day`, in UTC (23 or 25 on DST days)."""
+    t = datetime.combine(day, time.min, CENTRAL).astimezone(timezone.utc)
+    hours = []
+    while local_day(t) == day:
+        hours.append(t)
+        t += timedelta(hours=1)
+    return hours
 
 
 def _concentrations(hour):
@@ -87,12 +152,13 @@ def daily_aqi(hours):
     Computed the way EPA computes the daily AQI the model was trained on: PM2.5 and PM10
     from the day's 24-hour average concentration, ozone and CO from the highest 8-hour
     average, NO2 and SO2 from the highest hour; the day's AQI is the highest of those and
-    "main" is the pollutant behind it. Days are Central-time calendar days; 8-hour windows
-    may start the evening before, so pass those hours too (days with fewer than 6 hours
-    in a window just skip that window). A day with no concentrations falls back to the
-    average of Google's hourly index.
+    "main" is the pollutant behind it. Days are Central-time calendar days. 8-hour windows
+    are labeled by their start hour (see WINDOW_START_HOURS), so a day's last windows run
+    into the next morning: pass those hours too. A window needs 6 of its 8 hours, so a
+    day still in progress just has fewer windows. A day with no concentrations falls back
+    to the average of Google's hourly index (hours without one are ignored).
     """
-    by_time = {h["observed_at"]: h for h in hours}
+    by_time = {_utc(h["observed_at"]): h for h in hours}
     conc = {t: _concentrations(h) for t, h in by_time.items()}
     by_day = defaultdict(list)
     for t in sorted(by_time):
@@ -100,34 +166,45 @@ def daily_aqi(hours):
 
     days = {}
     for day, times in by_day.items():
+        starts = _day_hours(day)
         values = {}
         for code, (window, how) in DAILY_RULES.items():
             if window == 24:
                 found = [conc[t][code] for t in times if code in conc[t]]
                 daily = mean(found) if found else None
             else:
+                allowed = WINDOW_START_HOURS.get(code)
                 averages = []
-                for t in times:
-                    span = [conc.get(t - timedelta(hours=k), {}).get(code)
+                for start in starts:
+                    if allowed is not None and start.astimezone(CENTRAL).hour not in allowed:
+                        continue
+                    span = [conc.get(start + timedelta(hours=k), {}).get(code)
                             for k in range(window)]
                     span = [v for v in span if v is not None]
                     if span and len(span) >= math.ceil(window * 0.75):
                         averages.append(mean(span))
                 daily = max(averages) if averages else None
             aqi = pollutant_aqi(code, daily)
+            if code == "o3" and daily is not None and _truncate(daily, 0) > O3_8H_TOP:
+                # Beyond the 8-hour table: EPA uses the 1-hour ozone table (A4)
+                hourly = [conc[t]["o3"] for t in times if "o3" in conc[t]]
+                one_hour = ozone_1h_aqi(max(hourly)) if hourly else None
+                aqi = max(aqi, one_hour or 0)
             if aqi is not None:
                 values[pollutant_name(code)] = aqi
         if values:
             main = max(values, key=values.get)
             days[day] = {"aqi": values[main], "main": main, "pollutants": values,
                          "hours": len(times)}
-        else:
-            readings = [by_time[t] for t in times]
-            mains = [r["dominant_pollutant"] for r in readings if r.get("dominant_pollutant")]
-            days[day] = {
-                "aqi": round(mean(r["aqi"] for r in readings)),
-                "main": pollutant_name(Counter(mains).most_common(1)[0][0]) if mains else None,
-                "pollutants": {},
-                "hours": len(times),
-            }
+            continue
+        readings = [by_time[t] for t in times if by_time[t].get("aqi") is not None]
+        if not readings:
+            continue  # no concentrations and no index: nothing to report for the day
+        mains = [r["dominant_pollutant"] for r in readings if r.get("dominant_pollutant")]
+        days[day] = {
+            "aqi": _round_half_up(Fraction(mean(r["aqi"] for r in readings))),
+            "main": pollutant_name(Counter(mains).most_common(1)[0][0]) if mains else None,
+            "pollutants": {},
+            "hours": len(times),
+        }
     return days
