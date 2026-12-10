@@ -53,7 +53,6 @@ def test_database_queries_match_existing_schema_tables():
     database.load_daily()
     database.load_weather()
     database.load_counties()
-    database._county_rows()
     database.history(1)
     database.pollutant_history(1, 7)
     database.map_points()

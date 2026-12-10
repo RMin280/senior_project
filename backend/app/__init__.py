@@ -19,15 +19,17 @@ Endpoints (all JSON, all GET):
 """
 import re
 import os
+from datetime import timedelta
 from pathlib import Path
 
 import pandas as pd
 from flask import Flask, jsonify, redirect, request, send_from_directory
 from flask_cors import CORS
 from dotenv import load_dotenv
+from werkzeug.exceptions import HTTPException
 
 from .store import ROOT, DataStore
-from .database import AirQualityDatabase
+from .database import AirQualityDatabase, central_today
 
 DEMO_DIR = ROOT / "backend" / "demo"
 if not DEMO_DIR.is_dir():
@@ -46,8 +48,51 @@ DEFAULTS = {
 }
 
 
+MAX_HISTORY_DAYS = 366 * 15  # the data starts in 2015
+FRESH_DAYS = 7  # /api/health checks every county has each of the last N full days
+
+
 def error(status, message):
     return jsonify({"error": message}), status
+
+
+def parse_day(value):
+    """A query-string date as a datetime.date; None if missing or empty. Raises ValueError
+    for anything else that isn't a plain calendar date (NaT, time-zone offsets)."""
+    if not value:
+        return None
+    try:
+        t = pd.Timestamp(value)
+    except (ValueError, TypeError) as e:
+        raise ValueError(value) from e
+    if pd.isna(t) or t.tzinfo is not None:
+        raise ValueError(value)
+    return t.date()
+
+
+def date_range(args):
+    """(start, end) dates from the query string, or raises ValueError with the message."""
+    try:
+        start, end = parse_day(args.get("start")), parse_day(args.get("end"))
+    except ValueError:
+        raise ValueError("start/end must be dates like 2025-01-31")
+    if start and end and start > end:
+        raise ValueError("start must be before end")
+    return start, end
+
+
+def freshness(county_days, codes, newest, today):
+    """Data freshness for /api/health from the (county_code, date) pairs stored for the
+    last FRESH_DAYS full days. Today may still be partial, so it isn't checked."""
+    have = set(county_days)
+    days = [today - timedelta(days=k) for k in range(FRESH_DAYS, 0, -1)]
+    missing = {d.strftime("%Y-%m-%d"): n for d in days
+               if (n := sum((c, d) not in have for c in codes))}
+    return {"data_through": newest.strftime("%Y-%m-%d") if newest else None,
+            "stale": newest is None or newest < today - timedelta(days=1),
+            "missing_days": missing,
+            "counties_missing_days": sum(any((c, d) not in have for d in days)
+                                         for c in codes)}
 
 
 def create_app(overrides=None):
@@ -68,6 +113,14 @@ def create_app(overrides=None):
                       app.config.get("COMPARISON_PREDS_PATH"), database=database)
     app.extensions["store"] = store
 
+    @app.errorhandler(HTTPException)
+    def http_error(e):
+        return error(e.code, e.description)
+
+    @app.errorhandler(500)
+    def server_error(_):
+        return error(500, "internal server error")
+
     @app.get("/")
     def index():
         return redirect("/demo/")
@@ -83,10 +136,21 @@ def create_app(overrides=None):
     def county_or_404(code):
         return store.has_county(code)
 
+    def recent_county_days(first_day):
+        """(county_code, date) pairs from `first_day` on, and the newest stored day."""
+        if store.database:
+            return store.database.recent_county_days(first_day)
+        a = store.aqi[store.aqi["date"] >= pd.Timestamp(first_day)]
+        newest = store.aqi["date"].max()
+        return (list(zip(a["county_code"].astype(int), a["date"].dt.date)),
+                None if pd.isna(newest) else newest.date())
+
     @app.get("/api/health")
     def health():
+        today = central_today()
+        pairs, newest = recent_county_days(today - timedelta(days=FRESH_DAYS))
         return jsonify({"status": "ok", "counties": len(store.counties),
-                        "data_through": store.data_end.strftime("%Y-%m-%d")})
+                        **freshness(pairs, store.counties.index.astype(int), newest, today)})
 
     @app.get("/api/counties")
     def counties():
@@ -102,14 +166,12 @@ def create_app(overrides=None):
     def history(code):
         if not county_or_404(code):
             return error(404, f"no data for county {code}")
-        start, end = request.args.get("start"), request.args.get("end")
         try:
-            s = pd.Timestamp(start) if start else None
-            e = pd.Timestamp(end) if end else None
-        except ValueError:
-            return error(400, "start/end must be dates like 2025-01-31")
-        if s is not None and e is not None and s > e:
-            return error(400, "start must be before end")
+            start, end = date_range(request.args)
+        except ValueError as e:
+            return error(400, str(e))
+        if start and ((end or central_today()) - start).days > MAX_HISTORY_DAYS:
+            return error(400, f"at most {MAX_HISTORY_DAYS} days of history per request")
         return jsonify(store.history(code, start, end))
 
     @app.get("/api/counties/<int:code>/forecast")
@@ -127,7 +189,7 @@ def create_app(overrides=None):
 
     @app.get("/api/zip/<zip_code>")
     def by_zip(zip_code):
-        if not re.fullmatch(r"\d{5}", zip_code):
+        if not re.fullmatch(r"[0-9]{5}", zip_code):
             return error(400, "zip code must be 5 digits")
         result = store.lookup_zip(zip_code)
         if result is None:
@@ -147,10 +209,14 @@ def create_app(overrides=None):
 
     @app.get("/api/counties/<int:code>/pollutants")
     def pollutants(code):
+        if not county_or_404(code):
+            return error(404, f"no data for county {code}")
         try:
-            days = min(max(int(request.args.get("days", 30)), 1), 3650)
+            days = int(request.args.get("days", 30))
         except ValueError:
             return error(400, "days must be a number")
+        if not 1 <= days <= 3650:
+            return error(400, "days must be from 1 to 3650")
         p = store.pollutant_history(code, days)
         if p is None:
             return error(404, "no per-pollutant data: run model/src/update_data.py")
@@ -176,7 +242,11 @@ def create_app(overrides=None):
 
     @app.get("/api/models/predictions/<int:code>")
     def model_predictions(code):
-        p = store.model_predictions(code, request.args.get("start"), request.args.get("end"))
+        try:
+            start, end = date_range(request.args)
+        except ValueError as e:
+            return error(400, str(e))
+        p = store.model_predictions(code, start, end)
         if p is None:
             return error(404, "run model/src/compare_models.py first")
         if not p["dates"]:
