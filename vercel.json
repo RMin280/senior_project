@@ -3,7 +3,8 @@
   "services": {
     "backend": {
       "root": "backend",
-      "framework": "flask"
+      "framework": "flask",
+      "installCommand": "python -m pip install -r requirements.txt"
     },
     "frontend": {
       "root": "frontend",
