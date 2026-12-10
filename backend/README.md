@@ -24,7 +24,8 @@ pollutant, monitor, and Google realtime tables before importing data.
 
 On Linux, the Vercel build hook bundles `libgomp.so.1` from the build environment.
 `run.py` preloads that exact-soname library before importing the saved LightGBM
-model; local runs use the system library.
+model; local runs use the system library. On macOS, install it first with
+`brew install libomp`, or LightGBM fails to import (`Library not loaded: @rpath/libomp.dylib`).
 
 ```bash
 cd backend
