@@ -236,3 +236,4 @@ weekly_report_*.docx
 .vercel
 .env*
 backend/model/
+backend/libgomp.so.1
