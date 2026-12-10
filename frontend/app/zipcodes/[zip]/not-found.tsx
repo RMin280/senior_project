@@ -1,8 +1,9 @@
 import { WarningCircleIcon } from "@phosphor-icons/react/ssr"
 import { Navbar } from "@/components/layout/navbar"
 import { ZipSearch } from "@/features/search"
+import { NotFoundReason } from "./not-found-reason"
 
-/* no ZIP code found, or not in Texas */
+/* not a ZIP code, or not a Texas one (the map page shows this too) */
 export default function ZipNotFound() {
   return (
     <div className="atmosphere flex min-h-screen flex-col">
@@ -17,7 +18,7 @@ export default function ZipNotFound() {
           We couldn&apos;t find that ZIP code.
         </h1>
         <p className="mt-3 text-muted-foreground">
-          We only cover Texas. Try another Texas ZIP code.
+          <NotFoundReason />
         </p>
         <ZipSearch />
       </main>

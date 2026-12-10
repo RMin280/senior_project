@@ -5,6 +5,8 @@ export type DayReading = { aqi: number; kind: "measured" | "forecast" }
 
 type DayCellProps = {
   day: number
+  /* the full date for screen readers, e.g. "December 9, 2026" */
+  date: string
   reading?: DayReading
   /* shown instead of the day number, e.g. "Latest" */
   label?: string
@@ -15,6 +17,7 @@ type DayCellProps = {
 /** One calendar day: tinted when measured, dashed outline when forecast, plain when there's no reading. */
 export function DayCell({
   day,
+  date,
   reading,
   label,
   selected,
@@ -52,13 +55,20 @@ export function DayCell({
             }
       }
     >
-      <span className="text-xs leading-tight text-foreground/75">
+      {/* Seen: the day number (or the label in its place). Heard: the full date, then
+          the label, so "Latest" doesn't hide which day it is. */}
+      <span aria-hidden className="text-xs leading-tight text-foreground/75">
         {label ?? day}
+      </span>
+      <span className="sr-only">
+        {date}
+        {label && `, ${label.toLowerCase()}`},{" "}
       </span>
       <span className="text-base leading-none font-medium tabular-nums">
         {isForecast ? `~${reading.aqi}` : reading.aqi}
         <span className="sr-only">
-          , {category.name}
+          {" "}
+          AQI, {category.name}
           {isForecast && ", forecast"}
         </span>
       </span>

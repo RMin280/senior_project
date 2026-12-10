@@ -37,6 +37,11 @@ export function ForecastPanel({
 }: ForecastPanelProps) {
   const aqi = forecast?.predicted_aqi ?? county.latest_aqi
   const category = getCategory(aqi)
+  const latestCategory = getCategory(county.latest_aqi)
+  const latestDay = formatApiDate(county.latest_date, {
+    month: "short",
+    day: "numeric",
+  })
   // Monitor names are much longer than a ZIP code, so they get a smaller title
   const isZip = /^\d{5}$/.test(title)
 
@@ -69,18 +74,20 @@ export function ForecastPanel({
           details) instead of an even 12px between everything; same total height */}
       <section aria-labelledby="our-forecast" className="flex flex-col">
         <div className="flex items-baseline justify-between border-b pb-2">
+          {/* Says which day the big number is: the forecast, not today's reading the
+              map's dots show (they can be in different categories) */}
           <h2 id="our-forecast" className="font-display text-lg font-semibold">
-            Our forecast
+            {forecast ? "Forecast" : "Latest reading"}
           </h2>
-          {forecast && (
-            <span className="text-xs text-muted-foreground">
-              {formatApiDate(forecast.forecast_date, {
-                weekday: "short",
-                month: "short",
-                day: "numeric",
-              })}
-            </span>
-          )}
+          <span className="text-xs text-muted-foreground">
+            {forecast
+              ? `for ${formatApiDate(forecast.forecast_date, {
+                  weekday: "short",
+                  month: "short",
+                  day: "numeric",
+                })}`
+              : latestDay}
+          </span>
         </div>
         {/* The chip sits beside the number on its baseline, and wraps under it when the name is long */}
         <div className="mt-4 flex flex-wrap items-baseline justify-between gap-3">
@@ -104,8 +111,8 @@ export function ForecastPanel({
         <AqiScale aqi={aqi} className="mt-4 max-w-none" />
         <p className="mt-2 text-xs text-muted-foreground">
           {forecast
-            ? `Usually within ±${Math.round(forecast.expected_error)} AQI. Latest reading ${county.latest_aqi} on ${formatApiDate(county.latest_date, { month: "short", day: "numeric" })}.`
-            : `No forecast for this county. Latest reading on ${formatApiDate(county.latest_date)}.`}
+            ? `Usually within ±${Math.round(forecast.expected_error)} AQI. The map's dots show the latest readings: here ${county.latest_aqi}, ${latestCategory.name}, on ${latestDay}.`
+            : `No forecast for this county. This is its latest reading, the same one its dot on the map shows.`}
         </p>
       </section>
 

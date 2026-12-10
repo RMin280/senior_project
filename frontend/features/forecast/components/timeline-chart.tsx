@@ -24,22 +24,19 @@ import { AqiChip } from "@/features/air-quality"
 import type { Forecast, HistoryPoint } from "@/lib/api"
 import { aqiColor, categories } from "@/lib/aqi"
 import { formatApiDate } from "@/lib/utils"
+import {
+  chartPoints,
+  isLoneReading,
+  NO_READING,
+  ranges,
+  type Range,
+} from "../timeline"
 
 type TimelineChartProps = {
   history: HistoryPoint[]
   /* forecast days after the latest reading, drawn dashed with their likely ranges */
   forecastDays: Forecast[]
 }
-
-// Time ranges: days shown, and how long ranges are averaged so the line stays readable
-const ranges = {
-  "1W": { days: 7 },
-  "1M": { days: 30 },
-  "3M": { days: 90 },
-  "1Y": { days: 365, group: "week" },
-  "5Y": { days: 1826, group: "month" },
-} as const
-type Range = keyof typeof ranges
 
 // Ink lines, like the design (color stays for the AQI categories)
 const chartConfig = {
@@ -48,105 +45,10 @@ const chartConfig = {
   range: { label: "Likely range", color: "var(--foreground)" },
 } satisfies ChartConfig
 
-/* One spot on the chart. Measured spots have `aqi`; the forecast day has `forecast` and `range`.
-   The latest measured day carries both, so the dashed line and the band start from it.
-   `label` and `kind` are what the readout says about it. */
-type ChartPoint = {
-  date: string
-  label: string
-  kind: string
-  aqi?: number
-  forecast?: number
-  range?: [number, number]
-}
-
 const WEEK_MS = 7 * 24 * 60 * 60 * 1000
 
-const dayLabel = (date: string) =>
-  formatApiDate(date, { weekday: "short", month: "short", day: "numeric" })
 const shortDate = (date: string) =>
   formatApiDate(date, { month: "short", day: "numeric" })
-
-/* Readings from the last N calendar days. Some counties skip days, so counting readings would reach too far back. */
-function lastDays(history: HistoryPoint[], count: number) {
-  const cutoff = new Date(history[history.length - 1].date)
-  cutoff.setUTCDate(cutoff.getUTCDate() - count + 1)
-  const firstDate = cutoff.toISOString().slice(0, 10)
-  return history.filter((day) => day.date >= firstDate)
-}
-
-/* The range's measured days, or for 1Y/5Y their weekly/monthly averages. The latest day
-   always stays as itself, so the forecast starts from a real reading. */
-function measuredPoints(history: HistoryPoint[], range: Range): ChartPoint[] {
-  const { days } = ranges[range]
-  const group = "group" in ranges[range] ? ranges[range].group : undefined
-  const shown = lastDays(history, days)
-  const latest = shown[shown.length - 1]
-  const latestPoint = {
-    date: latest.date,
-    aqi: latest.aqi,
-    label: dayLabel(latest.date),
-    kind: "measured",
-  }
-  if (!group) {
-    return shown.map((d) => ({
-      date: d.date,
-      aqi: d.aqi,
-      label: dayLabel(d.date),
-      kind: "measured",
-    }))
-  }
-
-  // Buckets oldest first: calendar months, or weeks counted back from the latest day
-  const buckets = new Map<string, HistoryPoint[]>()
-  const end = Date.parse(latest.date)
-  for (const d of shown.slice(0, -1)) {
-    const key =
-      group === "month"
-        ? d.date.slice(0, 7)
-        : String(Math.floor((end - Date.parse(d.date) - 1) / WEEK_MS))
-    buckets.set(key, [...(buckets.get(key) ?? []), d])
-  }
-  const averaged = [...buckets.values()].map((list) => {
-    const first = list[0].date
-    return {
-      date: first,
-      aqi: Math.round(list.reduce((sum, d) => sum + d.aqi, 0) / list.length),
-      label:
-        group === "month"
-          ? formatApiDate(first, { month: "long", year: "numeric" })
-          : `Week of ${formatApiDate(first, { month: "short", day: "numeric", year: "numeric" })}`,
-      kind: group === "month" ? "monthly average" : "weekly average",
-    }
-  })
-  return [...averaged, latestPoint]
-}
-
-/* The measured spots, then the forecast days after them */
-function chartPoints(
-  history: HistoryPoint[],
-  range: Range,
-  forecastDays: Forecast[],
-) {
-  const points = measuredPoints(history, range)
-  if (forecastDays.length === 0) return points
-  const last = points[points.length - 1]
-  last.forecast = last.aqi
-  last.range = [last.aqi!, last.aqi!]
-  for (const day of forecastDays) {
-    const value = day.predicted_aqi
-    const err = Math.round(day.expected_error)
-    const [lo, hi] = [Math.max(0, value - err), value + err]
-    points.push({
-      date: day.forecast_date,
-      forecast: value,
-      range: [lo, hi],
-      label: dayLabel(day.forecast_date),
-      kind: `forecast, likely ${lo} to ${hi}`,
-    })
-  }
-  return points
-}
 
 /* Category name inside the top of its band, in the category's ink */
 function BandLabel({
@@ -197,6 +99,44 @@ function SplitLabel({ viewBox }: { viewBox?: unknown }) {
   )
 }
 
+/* An x-axis date. The forecast's tick sits at the right edge; the latest reading's
+   steps aside when it would run into it (the long ranges squeeze them together). */
+function DateTick({
+  x,
+  y,
+  payload,
+  latestDate,
+  forecastDate,
+  firstLabel,
+}: {
+  x: number | string
+  y: number | string
+  payload: { value: string }
+  latestDate: string
+  forecastDate?: string
+  firstLabel: string
+}) {
+  const plot = usePlotArea()
+  const date = payload.value
+  const isLatest = date === latestDate
+  const isForecast = date === forecastDate
+  if (isLatest && forecastDate && plot && plot.x + plot.width - Number(x) < 80)
+    return null
+  return (
+    <text
+      x={x}
+      y={y}
+      dy={12}
+      fontSize={12}
+      textAnchor={isForecast ? "end" : isLatest ? "middle" : "start"}
+      fill={isLatest ? "var(--foreground)" : "var(--muted-foreground)"}
+      fontWeight={isLatest ? 600 : 400}
+    >
+      {isLatest || isForecast ? shortDate(date) : firstLabel}
+    </text>
+  )
+}
+
 //////////////////////////////////////////////////////////////////////////
 
 export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
@@ -217,6 +157,7 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
   const lastIndex = points.length - 1
   const latestDate = history[history.length - 1].date
   const firstDate = points[0].date
+  const forecastDate = forecastDays.at(-1)?.forecast_date
   // Most counties' history starts with the Google readings, so it can be a single day:
   // then every range shows the same thing, and the two end ticks would be one date
   const ranged = Date.parse(latestDate) - Date.parse(history[0].date) >= WEEK_MS
@@ -224,8 +165,9 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
   // Active spot: the hovered one, else the forecast (or the latest reading)
   const index = Math.min(active ?? lastIndex, lastIndex)
   const point = points[index]
-  const value = point.aqi ?? point.forecast!
-  const isForecast = point.aqi === undefined
+  // undefined on a day (week, month) without a reading
+  const value = point.aqi ?? point.forecast
+  const isForecast = point.aqi === undefined && point.forecast !== undefined
 
   // Room for the top of the forecast range, in whole category bands
   const top = Math.max(...points.map((p) => p.range?.[1] ?? p.aqi ?? 0))
@@ -238,13 +180,14 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
   return (
     <div className="mt-10 flex flex-col gap-6">
       <div className="flex flex-wrap items-end justify-between gap-4">
-        {/* Active Spot Readout */}
-        <div aria-live="polite" className="flex flex-col gap-1.5">
+        {/* Active Spot Readout. Not a live region: it changes on every mouse move, and
+            the slider below already announces each spot to screen readers. */}
+        <div className="flex flex-col gap-1.5">
           <div className="flex flex-wrap items-center gap-3">
             <p className="text-5xl leading-none font-light tracking-tight tabular-nums">
-              {isForecast ? `~${value}` : value}
+              {value === undefined ? "–" : isForecast ? `~${value}` : value}
             </p>
-            <AqiChip aqi={value} />
+            {value !== undefined && <AqiChip aqi={value} />}
           </div>
           <p className="text-sm text-foreground/75">
             {point.label}, {point.kind}
@@ -294,7 +237,13 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
           <CartesianGrid vertical={false} />
           <XAxis
             dataKey="date"
-            ticks={[...new Set([firstDate, latestDate])]}
+            ticks={[
+              ...new Set(
+                [firstDate, latestDate, forecastDate].filter(
+                  (d): d is string => d !== undefined,
+                ),
+              ),
+            ]}
             tickLine={false}
             axisLine={false}
             tickMargin={10}
@@ -303,26 +252,14 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
               x: number | string
               y: number | string
               payload: { value: string }
-            }) => {
-              const isLatest = props.payload.value === latestDate
-              return (
-                <text
-                  x={props.x}
-                  y={props.y}
-                  dy={12}
-                  fontSize={12}
-                  textAnchor={isLatest ? "middle" : "start"}
-                  fill={
-                    isLatest ? "var(--foreground)" : "var(--muted-foreground)"
-                  }
-                  fontWeight={isLatest ? 600 : 400}
-                >
-                  {isLatest
-                    ? shortDate(latestDate)
-                    : points[0].label.replace(/^Week of /, "")}
-                </text>
-              )
-            }}
+            }) => (
+              <DateTick
+                {...props}
+                latestDate={latestDate}
+                forecastDate={forecastDate}
+                firstLabel={points[0].label.replace(/^Week of /, "")}
+              />
+            )}
           />
           <YAxis
             width={32}
@@ -380,6 +317,7 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
             stroke="none"
             fill="var(--color-range)"
             fillOpacity={0.08}
+            connectNulls
             activeDot={false}
             isAnimationActive={false}
           />
@@ -389,7 +327,22 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
             stroke="var(--color-aqi)"
             strokeWidth={2}
             strokeLinejoin="round"
-            dot={false}
+            // Missing days are gaps in the line; a reading alone between two gaps
+            // has no line to draw, so it gets a dot
+            dot={(props: { cx?: number; cy?: number; index?: number }) =>
+              props.index !== undefined &&
+              isLoneReading(points, props.index) ? (
+                <circle
+                  key={props.index}
+                  cx={props.cx}
+                  cy={props.cy}
+                  r={2.5}
+                  fill="var(--color-aqi)"
+                />
+              ) : (
+                <g key={props.index} />
+              )
+            }
             activeDot={false}
             isAnimationActive={false}
           />
@@ -399,6 +352,7 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
             stroke="var(--color-forecast)"
             strokeWidth={2}
             strokeDasharray="6 5"
+            connectNulls
             dot={false}
             activeDot={false}
             isAnimationActive={false}
@@ -410,14 +364,16 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
             stroke="var(--foreground)"
             strokeOpacity={0.3}
           />
-          <ReferenceDot
-            x={point.date}
-            y={value}
-            r={6}
-            fill={isForecast ? "var(--card)" : "var(--foreground)"}
-            stroke={isForecast ? "var(--foreground)" : "var(--card)"}
-            strokeWidth={3}
-          />
+          {value !== undefined && (
+            <ReferenceDot
+              x={point.date}
+              y={value}
+              r={6}
+              fill={isForecast ? "var(--card)" : "var(--foreground)"}
+              stroke={isForecast ? "var(--foreground)" : "var(--card)"}
+              strokeWidth={3}
+            />
+          )}
         </ComposedChart>
       </ChartContainer>
 
@@ -426,6 +382,7 @@ export function TimelineChart({ history, forecastDays }: TimelineChartProps) {
         getAriaLabel={() => "Move through days"}
         getAriaValueText={(_, i) => {
           const p = points[i]
+          if (p.kind === NO_READING) return `${p.label}: no reading`
           return `${p.label}: AQI ${p.aqi ?? `about ${p.forecast}`}, ${p.kind}`
         }}
         min={0}

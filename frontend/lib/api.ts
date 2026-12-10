@@ -1,10 +1,20 @@
+import "server-only"
 import { cacheLife } from "next/cache"
+import { compactHistory } from "./history"
 
 // Data calls are cached for a minute (Google readings sync hourly), so going back
 // and forth between the map and dashboard doesn't wait on the API again.
 // 127.0.0.1, not localhost: on Windows "localhost" tries IPv6 first and every call
 // waits ~200ms before falling back to the API on IPv4
 const API_URL = process.env.API_URL ?? "http://127.0.0.1:5000"
+
+// A hung API fails the request (and shows the error page) instead of leaving the
+// page on its loading skeleton forever
+const TIMEOUT_MS = 10_000
+
+function apiFetch(path: string) {
+  return fetch(`${API_URL}${path}`, { signal: AbortSignal.timeout(TIMEOUT_MS) })
+}
 
 export type County = {
   county_code: number
@@ -46,7 +56,7 @@ export type ZipResult = {
 export async function getZip(zip: string): Promise<ZipResult | null> {
   "use cache"
   cacheLife("minutes")
-  const response = await fetch(`${API_URL}/api/zip/${encodeURIComponent(zip)}`)
+  const response = await apiFetch(`/api/zip/${encodeURIComponent(zip)}`)
 
   if (response.status === 400 || response.status === 404) return null
   if (!response.ok) throw new Error(`API returned ${response.status}`)
@@ -56,7 +66,7 @@ export async function getZip(zip: string): Promise<ZipResult | null> {
 export async function getCounties(): Promise<County[]> {
   "use cache"
   cacheLife("minutes")
-  const response = await fetch(`${API_URL}/api/counties`)
+  const response = await apiFetch(`/api/counties`)
   if (!response.ok) throw new Error(`API returned ${response.status}`)
   return response.json()
 }
@@ -65,7 +75,7 @@ export async function getCounties(): Promise<County[]> {
 export async function getCounty(countyCode: number): Promise<County | null> {
   "use cache"
   cacheLife("minutes")
-  const response = await fetch(`${API_URL}/api/counties/${countyCode}`)
+  const response = await apiFetch(`/api/counties/${countyCode}`)
   if (response.status === 404) return null
   if (!response.ok) throw new Error(`API returned ${response.status}`)
   return response.json()
@@ -77,35 +87,38 @@ export async function getForecast(
 ): Promise<Forecast | null> {
   "use cache"
   cacheLife("minutes")
-  const response = await fetch(`${API_URL}/api/counties/${countyCode}/forecast`)
+  const response = await apiFetch(`/api/counties/${countyCode}/forecast`)
   if (response.status === 404) return null
   if (!response.ok) throw new Error(`API returned ${response.status}`)
   return response.json()
 }
 
+/* One day's reading. The API also sends its category name, but pages work that out
+   from the AQI (getCategory), so it's dropped to keep the dashboard's payload small. */
 export type HistoryPoint = {
   date: string
   aqi: number
-  category: string
 
   /* pollutant behind that day's AQI */
   driver: string
 }
 
-/* load all readings for ocunties up front, or from `start` (YYYY-MM-DD) on */
+/* a county's daily readings from `start` (YYYY-MM-DD) on, oldest first; [] when the
+   API has no history for it */
 export async function getHistory(
   countyCode: number,
   start = "2015-01-01",
 ): Promise<HistoryPoint[]> {
   "use cache"
   cacheLife("minutes")
-  const response = await fetch(
-    `${API_URL}/api/counties/${countyCode}/history?start=${start}`,
+  const response = await apiFetch(
+    `/api/counties/${countyCode}/history?start=${encodeURIComponent(start)}`,
   )
 
+  if (response.status === 404) return []
   if (!response.ok) throw new Error(`API returned ${response.status}`)
   const { points } = await response.json()
-  return points
+  return compactHistory(points)
 }
 
 export type PollutantPoint = { date: string; aqi: number }
@@ -130,8 +143,8 @@ export async function getPollutants(
 ): Promise<PollutantHistory | null> {
   "use cache"
   cacheLife("minutes")
-  const response = await fetch(
-    `${API_URL}/api/counties/${countyCode}/pollutants?days=${days}`,
+  const response = await apiFetch(
+    `/api/counties/${countyCode}/pollutants?days=${days}`,
   )
   if (response.status === 404) return null
   if (!response.ok) throw new Error(`API returned ${response.status}`)
@@ -154,7 +167,7 @@ export async function getMapPoints(): Promise<{
 } | null> {
   "use cache"
   cacheLife("minutes")
-  const response = await fetch(`${API_URL}/api/map`)
+  const response = await apiFetch(`/api/map`)
   if (response.status === 404) return null
   if (!response.ok) throw new Error(`API returned ${response.status}`)
   return response.json()
@@ -184,7 +197,7 @@ export type ModelInfo = {
 
 /* how accurate the forecast model is, for the How it works page */
 export async function getModelInfo(): Promise<ModelInfo> {
-  const response = await fetch(`${API_URL}/api/model`)
+  const response = await apiFetch(`/api/model`)
   if (!response.ok) throw new Error(`API returned ${response.status}`)
   return response.json()
 }
@@ -206,7 +219,7 @@ export type ModelComparison = {
 
 /* every model type that was tried, scored on the same test days; null if the comparison wasn't run */
 export async function getModelComparison(): Promise<ModelComparison | null> {
-  const response = await fetch(`${API_URL}/api/models/comparison`)
+  const response = await apiFetch(`/api/models/comparison`)
   if (response.status === 404) return null
   if (!response.ok) throw new Error(`API returned ${response.status}`)
   return response.json()

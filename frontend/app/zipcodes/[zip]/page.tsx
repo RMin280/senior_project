@@ -1,4 +1,5 @@
 import type { CSSProperties } from "react"
+import type { Metadata } from "next"
 import Link from "next/link"
 import { notFound } from "next/navigation"
 import { ArrowRightIcon } from "@phosphor-icons/react/ssr"
@@ -35,6 +36,19 @@ function describeReading(result: ZipResult) {
   return `${latest}. ${home_county_name} County has no active monitor, so this is from ${county.county_name} County, about ${miles} miles away.`
 }
 
+/* "77002 · Harris County air quality". getZip is cached, so the page reuses this call. */
+export async function generateMetadata({
+  params,
+}: PageProps<"/zipcodes/[zip]">): Promise<Metadata> {
+  const { zip } = await params
+  const result = await getZip(zip).catch(() => null)
+  return {
+    title: result
+      ? `${zip} · ${result.home_county_name} County air quality`
+      : "ZIP code not found",
+  }
+}
+
 /* Dashboard for the searched ZIP, or for a monitor picked on the map
    (?site=<monitor name>), which shows that monitor's county instead. */
 export default async function ZipCodePage({
@@ -43,7 +57,11 @@ export default async function ZipCodePage({
 }: PageProps<"/zipcodes/[zip]">) {
   const { zip } = await params
   const { site } = await searchParams
-  const [result, points] = await Promise.all([getZip(zip), getMapPoints()])
+  // The map is optional: without its points the dashboard still shows the ZIP
+  const [result, points] = await Promise.all([
+    getZip(zip),
+    getMapPoints().catch(() => null),
+  ])
   if (!result) notFound()
   const monitor = site ? points?.sites.find((s) => s.site === site) : undefined
   const view = (monitor && (await monitorView(monitor))) ?? zipView(result)
@@ -150,8 +168,8 @@ export default async function ZipCodePage({
         <div className="mx-auto flex max-w-6xl flex-wrap justify-between gap-x-6 gap-y-2 px-4 pt-7 pb-10 text-xs text-muted-foreground lg:px-8">
           <span>
             Current readings from Google&apos;s Air Quality API, worked out per
-            day the way the EPA does. History and per-pollutant readings from the U.S. EPA (AQS
-            and AirNow). Forecasts are model estimates.
+            day the way the EPA does. History and per-pollutant readings from
+            the U.S. EPA (AQS and AirNow). Forecasts are model estimates.
           </span>
           <Link
             href="/accuracy"

@@ -28,12 +28,15 @@ screen.
 ## Pages
 
 - `/`: landing page with ZIP search, which goes to the map
-- `/map/<zip>`: Texas AQI heatmap (`features/map`) with the ZIP's forecast and pollutant trends, plus a link to the dashboard. Uses Leaflet with OpenStreetMap tiles; the Texas outline is `public/texas.json`.
-- `/zipcodes/<zip>`: full dashboard
+- `/map/<zip>`: Texas AQI heatmap (`features/map`) with the ZIP's forecast, the AQI scale and nearby counties, plus a link to the dashboard (which has the pollutant trends and history). Hovering a dot shows that monitor's pollutant. Uses Leaflet with OpenStreetMap tiles; the Texas outline is `public/texas.json`.
+- `/zipcodes/<zip>`: full dashboard: forecast and trend chart, per-pollutant trends for the last 30 days, and the daily history calendar
+- `/accuracy`: how the data and forecast work, and how accurate the model is
+
+ZIPs that can't be Texas ones (not 5 digits, or another state's prefix) get a real 404 from `proxy.ts`, which also sends `/?zip=` searches made before the page's script loads on to `/map/<zip>`.
 
 The frontend looks for the API at `http://127.0.0.1:5000` (not `localhost`, which adds ~200ms per call on Windows). To use a different address, copy `.env.example` to `.env.local` and change `API_URL`.
 
-All API calls live in `lib/api.ts`. They run on the server, so `API_URL` never reaches the browser.
+All API calls live in `lib/api.ts`. It imports `server-only`, so it can't end up in a Client Component and `API_URL` never reaches the browser. Each call times out after 10 seconds, which shows the error screen instead of an endless loading skeleton.
 
 This project uses [`next/font`](https://nextjs.org/docs/app/building-your-application/optimizing/fonts) to automatically optimize and load [Geist](https://vercel.com/font), a new font family for Vercel.
 

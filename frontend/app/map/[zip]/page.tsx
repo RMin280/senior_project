@@ -1,3 +1,4 @@
+import type { Metadata } from "next"
 import { notFound } from "next/navigation"
 import { Navbar } from "@/components/layout/navbar"
 import {
@@ -18,6 +19,19 @@ import {
 } from "@/lib/api"
 import { formatApiDate, splitMonitorName } from "@/lib/utils"
 
+/* "Map · 77002, Harris County". getZip is cached, so the page reuses this call. */
+export async function generateMetadata({
+  params,
+}: PageProps<"/map/[zip]">): Promise<Metadata> {
+  const { zip } = await params
+  const result = await getZip(zip).catch(() => null)
+  return {
+    title: result
+      ? `Map · ${zip}, ${result.home_county_name} County`
+      : "ZIP code not found",
+  }
+}
+
 /* Map view: Texas AQI heatmap with a forecast panel on the left, for the
    searched ZIP or for a monitor picked on the map (?site=<monitor name>). */
 export default async function MapPage({
@@ -28,8 +42,10 @@ export default async function MapPage({
   const { site } = await searchParams
   const [result, points, counties] = await Promise.all([
     getZip(zip),
-    getMapPoints(),
-    getCounties(),
+    // Optional: without them the panel still shows the ZIP's forecast, the map just
+    // has no dots and Nearby is empty
+    getMapPoints().catch(() => null),
+    getCounties().catch(() => []),
   ])
   if (!result) notFound()
   const monitor = points?.sites.find((s) => s.site === site)
@@ -70,7 +86,9 @@ export default async function MapPage({
             <MapSearch />
           </div>
         </div>
-        <div className="pointer-events-none absolute right-4 bottom-8 z-[1000] max-lg:top-[calc(55vh-5rem)] max-lg:right-auto max-lg:bottom-auto max-lg:left-4">
+        {/* On phones the legend sits just under the map (between it and the panel) so it
+            doesn't cover the map's lower-left */}
+        <div className="pointer-events-none absolute right-4 bottom-8 z-[1000] max-lg:static max-lg:-order-1 max-lg:px-4 max-lg:pt-3">
           <HeatmapLegend
             date={
               points

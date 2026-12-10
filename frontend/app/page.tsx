@@ -8,6 +8,8 @@ import { formatApiDate } from "@/lib/utils"
 
 /* Landing: the promise and the ZIP search on the left, today's air across Texas on
    the right, so the first thing a visitor sees is the product working. */
+/* A search sent before the page's script runs (`/?zip=75201`) is redirected to the
+   map by proxy.ts, so this page stays static. */
 export default function Home() {
   return (
     <div className="atmosphere flex min-h-[100dvh] flex-1 flex-col">

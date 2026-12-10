@@ -6,6 +6,7 @@ import { AqiChip } from "@/features/air-quality"
 import type { Forecast, HistoryPoint } from "@/lib/api"
 import { aqiColor, categories, getCategory } from "@/lib/aqi"
 import { formatApiDate } from "@/lib/utils"
+import { clampDate, spokenDate } from "./calendar-dates"
 import { DayCell, type DayReading } from "./day-cell"
 
 const weekdays = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"]
@@ -77,7 +78,9 @@ export function HistoryCalendar({
     return day && { aqi: day.aqi, kind: "measured" }
   }
 
-  function pick(date: string) {
+  // A typed date is kept to the data's range (the input's min and max don't stop typing)
+  function pick(typed: string) {
+    const date = clampDate(typed, firstDate, lastDate)
     setSelected(date)
     setMonthNumber(toMonthNumber(date))
   }
@@ -158,6 +161,7 @@ export function HistoryCalendar({
             <DayCell
               key={date}
               day={i + 1}
+              date={spokenDate(date)}
               label={date === latestDate ? "Latest" : undefined}
               reading={getReading(date)}
               selected={date === selected}

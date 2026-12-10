@@ -19,7 +19,7 @@ const notes = [
   },
   {
     title: "Monitors measure different things.",
-    text: "Some only measure ozone, so a county may show one or two pollutants instead of all three.",
+    text: "Google estimates six pollutants (PM2.5, PM10, ozone, NO2, CO and SO2) for every county. Before its readings, a county only has what its monitors measured, and many measure just ozone or particles, so older days can show fewer pollutants.",
   },
   {
     title: "Colors between dots are blended.",

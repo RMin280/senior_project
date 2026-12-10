@@ -20,7 +20,7 @@ const steps = [
   {
     Icon: ChartLineUpIcon,
     title: "A model forecasts tomorrow",
-    text: "A LightGBM model trained on every day since 2015 looks at the past week of readings, the time of year, the pollutant driving today's AQI and tomorrow's weather, then predicts tomorrow's AQI.",
+    text: "A LightGBM model looks at the past week of readings, the time of year, the pollutant driving today's AQI and tomorrow's weather, then predicts tomorrow's AQI. The version we tested learned from 2015 to 2022 (tuned on 2023), so every test day below was new to it; the one making forecasts now was retrained on every day through November 2026.",
   },
 ]
 

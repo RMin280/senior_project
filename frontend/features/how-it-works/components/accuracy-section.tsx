@@ -12,8 +12,9 @@ const TITLE = "How accurate is it?"
 const DESCRIPTION =
   "We test the model on days it never saw while it was being trained, and compare its forecasts with what the monitors measured."
 
-const monthYear = (date: string) =>
-  formatApiDate(date, { month: "short", year: "numeric" })
+// Full dates: the two evaluations below end two weeks apart, in the same month
+const day = (date: string) =>
+  formatApiDate(date, { month: "short", day: "numeric", year: "numeric" })
 const percent = (share: number) => `${Math.round(share * 100)}%`
 
 /** How often the forecast is right, from the backend's test results. */
@@ -74,9 +75,9 @@ function Headline({ model }: { model: ModelInfo }) {
         <strong className={strong}>
           ±{Math.round(model.overall_expected_error)} AQI points
         </strong>
-        . It names the right category on{" "}
+        . It names the right category{" "}
         <strong className={strong}>
-          {percent(ours.category_accuracy)} of days
+          {percent(ours.category_accuracy)} of the time
         </strong>
         , and its misses are{" "}
         <strong className={strong}>
@@ -85,8 +86,8 @@ function Headline({ model }: { model: ModelInfo }) {
         than the simple guess &ldquo;{baselineName}&rdquo;.
       </p>
       <p className="mt-5 text-sm text-muted-foreground">
-        Measured on {ours.n.toLocaleString("en-US")} days of county readings,{" "}
-        {monthYear(start)} to {monthYear(end)}.
+        Main test: {ours.n.toLocaleString("en-US")} county-days (one county on
+        one day), {day(start)} to {day(end)}.
       </p>
     </>
   )
@@ -109,14 +110,16 @@ function Comparison({
         We tried {models.length} kinds of models
       </h3>
       <p className="mt-1 text-sm text-muted-foreground">
-        Typical miss in AQI points, on the same{" "}
-        {comparison.n_test_days.toLocaleString("en-US")} test days (
-        {monthYear(comparison.test_start)} to {monthYear(comparison.test_end)}
-        ). Shorter is better.
+        Typical miss in AQI points. A separate, earlier run scored every model
+        on the same {comparison.n_test_days.toLocaleString("en-US")} county-days
+        ({day(comparison.test_start)} to {day(comparison.test_end)}), so its
+        numbers differ slightly from the main test above. Shorter is better.
       </p>
       <ol className="mt-6 flex flex-col gap-5">
         {models.map((m) => {
-          const used = m.model === (current ?? models[0].model)
+          // Only tag it when /api/model says which one it is; the best bar isn't
+          // necessarily the one in use
+          const used = current !== undefined && m.model === current
           return (
             <li
               key={m.model}

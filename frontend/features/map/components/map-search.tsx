@@ -7,6 +7,7 @@ import {
   MagnifyingGlassIcon,
   MapPinIcon,
 } from "@phosphor-icons/react"
+import { cleanZip, keepZipDigits, ZIP_PATTERN } from "@/features/search"
 
 /** Compact ZIP search that sits on top of the map. Empties itself after each search. */
 export function MapSearch() {
@@ -17,7 +18,7 @@ export function MapSearch() {
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
-    const zip = new FormData(form).get("zip")
+    const zip = cleanZip(String(new FormData(form).get("zip") ?? ""))
     startTransition(() => router.push(`/map/${zip}`))
     form.reset()
   }
@@ -25,6 +26,9 @@ export function MapSearch() {
   return (
     <form
       role="search"
+      // Without the page's script, a plain GET to `/?zip=`, which redirects to the map
+      action="/"
+      method="get"
       onSubmit={handleSubmit}
       className="material material-field pointer-events-auto flex h-12 w-full max-w-xs items-center rounded-full"
     >
@@ -36,8 +40,8 @@ export function MapSearch() {
       <input
         name="zip"
         required
-        pattern="[0-9]{5}"
-        maxLength={5}
+        pattern={ZIP_PATTERN}
+        onChange={keepZipDigits}
         inputMode="numeric"
         autoComplete="postal-code"
         title="Enter a 5-digit Texas ZIP code"

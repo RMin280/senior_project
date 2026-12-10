@@ -3,15 +3,18 @@
 import type { SubmitEvent } from "react"
 import { useRouter } from "next/navigation"
 import { ArrowRightIcon, MapPinIcon } from "@phosphor-icons/react"
+import { cleanZip, keepZipDigits, ZIP_PATTERN } from "../zip"
 
-/** ZIP search box. The browser checks the format; the API decides if it's in Texas. */
+/** ZIP search box. The browser checks the format; the API decides if it's in Texas.
+    Before the page's script runs (or without it), the form is a plain GET to `/?zip=`,
+    which redirects to the map. */
 export function ZipSearch() {
   const router = useRouter()
 
   function handleSubmit(event: SubmitEvent<HTMLFormElement>) {
     event.preventDefault()
     const form = event.currentTarget
-    const zip = new FormData(form).get("zip")
+    const zip = cleanZip(String(new FormData(form).get("zip") ?? ""))
     router.push(`/map/${zip}`)
     // Next keeps visited pages alive, so going back would still show this ZIP
     form.reset()
@@ -19,6 +22,8 @@ export function ZipSearch() {
 
   return (
     <form
+      action="/"
+      method="get"
       onSubmit={handleSubmit}
       className="material material-field mt-10 flex h-16 w-full max-w-md items-center rounded-full"
     >
@@ -30,8 +35,8 @@ export function ZipSearch() {
       <input
         name="zip"
         required
-        pattern="[0-9]{5}"
-        maxLength={5}
+        pattern={ZIP_PATTERN}
+        onChange={keepZipDigits}
         inputMode="numeric"
         autoComplete="postal-code"
         title="Enter a 5-digit ZIP code"

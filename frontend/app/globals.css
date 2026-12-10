@@ -181,6 +181,12 @@
 .material-field {
   border-color: var(--input);
 }
+/* The field's input has no outline of its own (it would cut across the pill), so the
+   whole pill shows keyboard focus, in the same green as the other focus rings */
+.material-field:has(input:focus-visible) {
+  outline: 2px solid var(--ring);
+  outline-offset: 2px;
+}
 @media (prefers-reduced-transparency: reduce) {
   .material {
     background-color: var(--card);
@@ -235,7 +241,8 @@
   position: absolute;
   bottom: 22px;
   left: 0;
-  transform: translateX(-50%);
+  /* --label-shift slides it back inside the map near an edge (set by the map) */
+  transform: translateX(calc(-50% + var(--label-shift, 0px)));
   /* The font leaves more room below the digits (for descenders) than above them,
      so even padding makes the ZIP look high. Nudge it down a pixel... */
   padding: 5px 11px 4px;

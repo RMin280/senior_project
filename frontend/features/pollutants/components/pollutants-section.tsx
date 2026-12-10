@@ -2,6 +2,7 @@ import { Section } from "@/components/layout/section"
 import type { PollutantHistory } from "@/lib/api"
 import { formatApiDate } from "@/lib/utils"
 import { POLLUTANT_ORDER } from "../pollutants"
+import { trendWindow } from "../trend"
 import { PollutantCard } from "./pollutant-card"
 
 /** Each pollutant's AQI on the latest day: estimated from Google's hourly readings
@@ -23,6 +24,8 @@ export function PollutantsSection({
     ...latest.filter((p) => p.date === newest).map((p) => p.aqi),
   )
   const current = newest >= latestDate
+  // Every sparkline spans the same days, so a short series shows as short
+  const span = trendWindow(names.map((n) => data!.pollutants[n])) ?? undefined
   const estimated = data?.estimated_from
   // Any days from the monitors, before Google's estimates start
   const measured =
@@ -47,6 +50,8 @@ export function PollutantsSection({
                 key={name}
                 name={name}
                 points={data!.pollutants[name]}
+                latest={latest[i]}
+                span={span}
                 main={
                   // Google names it; for monitor days, the one with the top reading
                   data!.main

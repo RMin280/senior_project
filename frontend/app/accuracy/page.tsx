@@ -9,7 +9,7 @@ import {
   HowSteps,
 } from "@/features/how-it-works"
 
-export const metadata: Metadata = { title: "How it works · Sylph" }
+export const metadata: Metadata = { title: "How it works" }
 
 /* "How it works" in the navbar: where the data comes from, how the forecast is
    made, and how accurate it is. Only the accuracy numbers come from the API, so

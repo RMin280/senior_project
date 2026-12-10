@@ -1,12 +1,13 @@
 "use client"
 
-import { useEffect, useRef, useState, useTransition } from "react"
+import { useEffect, useId, useRef, useState, useTransition } from "react"
 import { usePathname, useRouter } from "next/navigation"
 import type { CircleMarker, CircleMarkerOptions, Marker } from "leaflet"
 import "leaflet/dist/leaflet.css"
 import { categories, getCategory } from "@/lib/aqi"
 import type { MonitorReading } from "@/lib/api"
 import { cn, distanceMiles, splitMonitorName } from "@/lib/utils"
+import { ARROWS, labelShift, nextDot } from "../map-keyboard"
 
 type Pin = { lat: number; lon: number; label: string; countyCode: number }
 
@@ -201,9 +202,16 @@ export function AqiHeatmap({
     pulse: Marker
     /* sizes every dot for the map's zoom, the focused one largest */
     restyle: () => void
+    /* keeps the label inside the map */
+    fitLabel: () => void
+    /* moves the keyboard's one tab stop onto a dot */
+    setTabStop: (site?: string) => void
   }>()
   // The focused dot's name, for restyling on zoom
   const focusRef = useRef<string | undefined>(undefined)
+  // The outline (or Leaflet) failed to load, so there's no map to show
+  const [failed, setFailed] = useState(false)
+  const id = useId()
 
   // Picking a monitor re-renders the page, which passes new copies of these
   // props. Rebuild the map only when their contents change, so it keeps its zoom.
@@ -308,6 +316,12 @@ export function AqiHeatmap({
       // shows that monitor in the side panel (?site=<name>).
       const style = getComputedStyle(document.documentElement)
       const byName = new Map<string, CircleMarker>()
+      const keyed: {
+        site: string
+        lat: number
+        lon: number
+        el: HTMLElement
+      }[] = []
       for (const s of sites) {
         const category = getCategory(s.aqi)
         const open = () =>
@@ -337,27 +351,50 @@ export function AqiHeatmap({
           .on("click", open)
           .addTo(map)
 
-        // Keyboard: on the full map each dot is a button (Tab to it, Enter to open),
-        // showing its reading while focused. The dashboard's preview map links here instead.
-        const el = hit.getElement()
-        if (!plain && el) {
-          el.setAttribute("tabindex", "0")
-          el.setAttribute("role", "button")
-          el.setAttribute(
-            "aria-label",
-            `${s.site}: AQI ${s.aqi}, ${category.name}. Show details`,
-          )
-          el.addEventListener("focus", () => hit.openTooltip())
-          el.addEventListener("blur", () => hit.closeTooltip())
-          el.addEventListener("keydown", (event) => {
-            const key = (event as KeyboardEvent).key
-            if (key === "Enter" || key === " ") {
-              event.preventDefault()
-              open()
-            }
-          })
+        // Keyboard: on the full map the dots are one stop in the Tab order (a roving
+        // tabindex): Tab reaches the focused dot, the arrow keys move to the nearest dot
+        // that way, Enter opens it, and its reading shows while it has focus. The
+        // dashboard's map is a picture to the keyboard (its page lists the same data).
+        const el = hit.getElement() as HTMLElement | undefined
+        if (!el) continue
+        if (plain) {
+          el.setAttribute("tabindex", "-1")
+          el.setAttribute("aria-hidden", "true")
+          continue
         }
+        keyed.push({ site: s.site, lat: s.lat, lon: s.lon, el })
+        el.setAttribute("tabindex", "-1")
+        el.setAttribute("role", "button")
+        el.setAttribute(
+          "aria-label",
+          `${s.site}: AQI ${s.aqi}, ${category.name}. Show details`,
+        )
+        el.addEventListener("focus", () => {
+          hit.openTooltip()
+          setTabStop(s.site)
+        })
+        el.addEventListener("blur", () => hit.closeTooltip())
+        el.addEventListener("keydown", (event) => {
+          const key = (event as KeyboardEvent).key
+          if (key === "Enter" || key === " ") {
+            event.preventDefault()
+            open()
+            return
+          }
+          const direction = ARROWS[key]
+          if (!direction) return
+          event.preventDefault()
+          const next = nextDot(keyed, s.site, direction)
+          if (next) keyed.find((k) => k.site === next)?.el.focus()
+        })
       }
+      // The one dot in the Tab order; starts on the focused dot (see below)
+      function setTabStop(site?: string) {
+        const stop = keyed.find((k) => k.site === site) ?? keyed[0]
+        for (const k of keyed)
+          k.el.setAttribute("tabindex", k === stop ? "0" : "-1")
+      }
+      setTabStop()
 
       // The searched ZIP's dot: its county's (the one nearest the ZIP, if the county
       // has several monitors), with the ZIP as a label above it. With no reading for
@@ -400,6 +437,27 @@ export function AqiHeatmap({
           ),
         )
       if (!plain) map.on("zoomend", restyle)
+      // Keeps the label inside the map (and the screen): near an edge, as on a phone,
+      // it slides along instead of being cut off. Measured unshifted each time.
+      const container_ = container.current
+      const fitLabel = () => {
+        const text = label
+          ?.getElement()
+          ?.querySelector<HTMLElement>(".home-label")
+        if (!text) return
+        text.style.removeProperty("--label-shift")
+        const box = container_.getBoundingClientRect()
+        const rect = text.getBoundingClientRect()
+        const shift = labelShift(
+          { left: rect.left, right: rect.right },
+          {
+            left: Math.max(box.left, 0),
+            right: Math.min(box.right, document.documentElement.clientWidth),
+          },
+        )
+        if (shift) text.style.setProperty("--label-shift", `${shift}px`)
+      }
+      map.on("move zoom resize", fitLabel)
       setDots({
         byName,
         home: home?.site,
@@ -407,10 +465,16 @@ export function AqiHeatmap({
         label,
         pulse,
         restyle,
+        fitLabel,
+        setTabStop,
       })
     }
 
-    setup()
+    setup().catch((error) => {
+      // e.g. /texas.json didn't load: say so instead of a blank box
+      console.error("Map failed to load", error)
+      if (!cancelled) setFailed(true)
+    })
     return () => {
       cancelled = true
       map?.remove()
@@ -422,10 +486,12 @@ export function AqiHeatmap({
   // the ZIP on the ZIP's own dot, else the picked county's (or monitor's) name.
   useEffect(() => {
     if (!dots) return
-    const { byName, home, zip, label, pulse, restyle } = dots
+    const { byName, home, zip, label, pulse, restyle, fitLabel, setTabStop } =
+      dots
     const focus = selected && byName.has(selected) ? selected : home
     focusRef.current = focus
     restyle()
+    setTabStop(focus)
     const focused = focus ? byName.get(focus) : undefined
     focused?.bringToFront()
     if (focused) pulse.setLatLng(focused.getLatLng()).setOpacity(1)
@@ -439,19 +505,48 @@ export function AqiHeatmap({
     }
     // With no dot to sit on (the ZIP's county has no reading), it sits lower
     label?.getElement()?.firstElementChild?.classList.toggle("small", !focused)
+    fitLabel()
   }, [dots, selected])
 
   return (
     <div className="relative h-full w-full">
+      {/* Past the map in one keypress (it's a single Tab stop, but Leaflet's own
+          panning stop comes with it); shown only when it has keyboard focus */}
+      {!plain && (
+        <a
+          href={`#${id}-after`}
+          className="material sr-only rounded-full px-4 py-2 text-sm font-medium focus:not-sr-only focus:absolute focus:top-20 focus:left-4 focus:z-[1001] max-lg:focus:top-28"
+        >
+          Skip the map
+        </a>
+      )}
       <div
         ref={container}
         role="region"
         aria-label="Map of Texas air quality"
+        aria-describedby={plain ? undefined : `${id}-keys`}
         aria-busy={opening}
         className="h-full w-full bg-sky"
         // Inline, to beat leaflet.css's gray container background
         style={plain ? { background: "transparent" } : undefined}
       />
+      {!plain && (
+        <>
+          <p id={`${id}-keys`} hidden>
+            Each county&apos;s monitor is a button. Use the arrow keys to move
+            between them and Enter to open one.
+          </p>
+          <span id={`${id}-after`} tabIndex={-1} />
+        </>
+      )}
+      {failed && (
+        <p
+          role="status"
+          className="absolute inset-0 flex items-center justify-center p-6 text-center text-sm text-muted-foreground"
+        >
+          The map couldn&apos;t load. Reload the page to try again.
+        </p>
+      )}
       {opening && (
         <div
           role="status"
@@ -467,22 +562,27 @@ export function AqiHeatmap({
 /** Small key for the heatmap colors. */
 export function HeatmapLegend({ date }: { date?: string }) {
   return (
-    <div className="material pointer-events-auto rounded-2xl px-3 py-2 text-xs">
-      <div className="mb-1.5 font-medium">AQI{date ? ` · ${date}` : ""}</div>
+    <div className="material pointer-events-auto rounded-2xl px-3 py-2 text-xs max-lg:px-2.5 max-lg:py-1.5 max-lg:text-[11px]">
+      {/* "Latest": the dots are the day's readings, not the panel's forecast */}
+      <div className="mb-1.5 font-medium">
+        Latest AQI{date ? ` · ${date}` : ""}
+      </div>
       {/* Segments are split by a see-through border, not a gap, so every split is the same
           width at any display scaling (see AqiScale) */}
       <div className="flex">
-        {categories.slice(0, 5).map((c, i, shown) => (
+        {categories.map((c, i, shown) => (
           <div key={c.key} className="flex flex-col items-center gap-1">
             {/* Round only the two ends of the bar. (`first:` matched every segment,
                 since each one is the first child of its own column.) */}
             <span
               className={cn(
                 "h-2 bg-clip-padding",
-                // 3px split, plus 40px of color like the first segment
+                // 3px split, plus 32px of color like the first segment (all six
+                // categories, Hazardous too, in a key that stays small on phones)
+                // narrower on phones, where it sits over the map
                 i === 0
-                  ? "w-10 rounded-l"
-                  : "w-[43px] border-l-3 border-transparent",
+                  ? "w-8 rounded-l max-lg:w-6"
+                  : "w-[35px] border-l-3 border-transparent max-lg:w-[27px]",
                 i === shown.length - 1 && "rounded-r",
               )}
               style={{ backgroundColor: `var(--aqi-${c.key})` }}

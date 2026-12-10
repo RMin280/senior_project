@@ -1,6 +1,7 @@
 import { Section } from "@/components/layout/section"
 import type { Forecast, HistoryPoint } from "@/lib/api"
 import { formatApiDate } from "@/lib/utils"
+import { forecastTitle } from "../timeline"
 import { ForecastDay } from "./forecast-day"
 import { TimelineChart } from "./timeline-chart"
 
@@ -10,15 +11,17 @@ type ForecastSectionProps = {
   history: HistoryPoint[]
 }
 
-const COUNT = ["", "day", "two days", "three days", "four days", "five days"]
-
 export function ForecastSection({ days, history }: ForecastSectionProps) {
   return (
     <Section
       wide
       id="forecast"
-      title={`The next ${COUNT[days.length] ?? `${days.length} days`}`}
-      description="Solid is measured, dashed is our forecast, and the shading around it is the likely range."
+      title={forecastTitle(days.length)}
+      description={
+        days.length > 0
+          ? "Solid is measured, dashed is our forecast, and the shading around it is the likely range. Gaps are days without a reading."
+          : "Measured AQI. Gaps are days without a reading."
+      }
     >
       {/* One day is already the chart's readout (and the card above), so the list is only
           for several */}

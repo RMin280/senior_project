@@ -13,7 +13,8 @@ const geist = Geist({
 })
 
 export const metadata: Metadata = {
-  title: "Sylph",
+  // Pages set their own title ("77002 · Harris County air quality"); this adds the name
+  title: { default: "Sylph", template: "%s · Sylph" },
   description: "The air quality forecast system for Texans.",
 }
 
