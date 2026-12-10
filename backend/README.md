@@ -22,6 +22,10 @@ case-sensitive `"Counties"` tables shown in your schema. Apply
 `migrations/001_air_quality.sql` in the Supabase SQL Editor to add the ZIP,
 pollutant, monitor, and Google realtime tables before importing data.
 
+On Linux, `run.py` preloads `libgomp` before importing the saved LightGBM model.
+This uses the system library when available or the copy bundled with scikit-learn,
+as on Vercel's Python runtime.
+
 ```bash
 cd backend
 python -m venv .venv
