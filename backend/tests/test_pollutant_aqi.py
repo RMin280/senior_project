@@ -47,6 +47,17 @@ def test_daily_aqi_uses_epa_averaging_windows():
         "pollutants": {"PM2.5": 53, "Ozone": 67, "CO": 5}}}
 
 
+def test_compact_concentrations_match_googles_list():
+    hours = [hour(k, pm25=6.0 if k % 2 else 14.0, o3=60 if 10 <= k < 18 else 30,
+                  co=400.0) for k in range(24)]
+    compact = [{"observed_at": h["observed_at"], "aqi": h["aqi"],
+                "dominant_pollutant": h["dominant_pollutant"],
+                "concentrations": {p["code"]: p["concentration"]["value"] / (
+                    1000 if p["code"] == "co" else 1) for p in h["pollutants"]}}
+               for h in hours]
+    assert daily_aqi(compact) == daily_aqi(hours)
+
+
 def test_short_days_skip_incomplete_8_hour_windows():
     # One hour: PM2.5 counts, ozone needs 6 of 8 hours for a window
     out = daily_aqi([hour(0, pm25=12.0, o3=80)])

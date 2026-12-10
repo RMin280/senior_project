@@ -27,12 +27,10 @@ class AirQualityDatabase:
         self.pool = ConnectionPool(
             database_url,
             open=False,
-            min_size=1,
+            min_size=4,
             max_size=8,
-            kwargs={"row_factory": dict_row, "sslmode": "require", "connect_timeout": 10},
-            # The pooler can drop idle connections. Retire them after 2 idle minutes
-            # rather than checking each one before use, which cost a round trip
-            # (~40ms) on every query.
+            kwargs={"row_factory": dict_row, "sslmode": "require", "connect_timeout": 10,
+                    "autocommit": True, "keepalives": 1, "keepalives_idle": 30},
             max_idle=120,
             max_lifetime=600,
         )
@@ -126,9 +124,6 @@ class AirQualityDatabase:
         rows = self._county_rows(code)
         return self._county_dict(rows[0]) if rows else None
 
-    def has_county(self, code):
-        return bool(self._county_rows(code))
-
     def history(self, code, start=None, end=None):
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
@@ -175,9 +170,19 @@ class AirQualityDatabase:
                 (code, code, days),
             )
             monitors = cur.fetchall()
-            # Extra 8 hours so the first day's 8-hour ozone windows are complete
+            # Extra 8 hours so the first day's 8-hour ozone windows are complete.
+            # Only {code: value} per hour (CO in ppm, as EPA's bands): ~50KB instead of
+            # ~530KB of Google's JSON, which costs ~100ms more on a connection that's
+            # been idle a few seconds (TCP slow start).
             cur.execute(
-                """SELECT observed_at, aqi, dominant_pollutant, pollutants
+                """SELECT observed_at, aqi, dominant_pollutant,
+                          (SELECT jsonb_object_agg(p->>'code', CASE
+                                  WHEN p->>'code' = 'co'
+                                       AND p#>>'{concentration,units}' = 'PARTS_PER_BILLION'
+                                  THEN to_jsonb((p#>>'{concentration,value}')::float8 / 1000)
+                                  ELSE p#>'{concentration,value}' END)
+                           FROM jsonb_array_elements(pollutants) p
+                           WHERE p#>'{concentration,value}' IS NOT NULL) AS concentrations
                    FROM google_realtime_readings
                    WHERE county_code = %s
                      AND observed_at >= NOW() - make_interval(days => %s, hours => 8)

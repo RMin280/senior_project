@@ -103,8 +103,7 @@ class DataStore:
 
     # ---------- queries ----------
     def has_county(self, code: int) -> bool:
-        if self.database:
-            return self.database.has_county(code)
+        # In memory, loaded from "Counties" at startup: saves a DB round trip per request
         return code in self.counties.index
 
     def list_counties(self):

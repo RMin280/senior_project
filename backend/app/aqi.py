@@ -65,6 +65,8 @@ def local_day(moment):
 
 
 def _concentrations(hour):
+    if "concentrations" in hour:
+        return {c: v for c, v in (hour["concentrations"] or {}).items() if c in DAILY_RULES}
     found = {}
     for p in hour.get("pollutants") or []:
         amount = p.get("concentration") or {}
@@ -79,7 +81,8 @@ def _concentrations(hour):
 
 def daily_aqi(hours):
     """{date: {"aqi", "main", "pollutants": {name: AQI}, "hours"}} from one county's hourly Google
-    readings (rows with observed_at, aqi, dominant_pollutant, pollutants).
+    readings (rows with observed_at, aqi, dominant_pollutant, and either Google's
+    pollutants list or concentrations: {code: value in EPA units}).
 
     Computed the way EPA computes the daily AQI the model was trained on: PM2.5 and PM10
     from the day's 24-hour average concentration, ozone and CO from the highest 8-hour
