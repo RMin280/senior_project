@@ -17,6 +17,7 @@ from .aqi import CENTRAL, daily_aqi, local_day, pollutant_name
 # on and may rewrite them; on earlier days it only fills days the monitors missed.
 LIVE_SINCE = date(2026, 12, 3)
 MIN_DAY_HOURS = 18  # EPA's 75% completeness rule; only today may be partial
+WEATHER_DAYS = 90  # weather loaded for the forecasts: their 60-day lookback, plus slack
 
 
 def central_today():
@@ -142,12 +143,17 @@ class AirQualityDatabase:
         return frame
 
     def load_weather(self):
+        """Recent weather only: it's read just by the forecasts, which look back
+        predict.HISTORY_DAYS (60) days. Loading every day since 2015 made a cold start
+        about 2.4 s slower (load + feature merge) for identical forecasts."""
         with self.connect() as conn, conn.cursor() as cur:
             cur.execute(
                 """SELECT county_code, "time" AS date, temperature_2m_max,
                           temperature_2m_min, precipitation_sum, wind_speed_10m_max,
                           wind_direction_10m_dominant, relative_humidity_2m_mean
-                   FROM weather_metrics ORDER BY county_code, date"""
+                   FROM weather_metrics WHERE "time" >= %s
+                   ORDER BY county_code, date""",
+                (central_today() - timedelta(days=WEATHER_DAYS),),
             )
             rows = cur.fetchall()
         frame = pd.DataFrame(rows, columns=[

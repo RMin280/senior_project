@@ -273,6 +273,9 @@ def live(app, raw):
     c = app.config
     store = DataStore(c["DATA_DIR"], c["MODEL_PATH"], c["METRICS_PATH"], c["ZIP_PATH"],
                       database=db, clock=lambda: clock["today"])
+    assert db.loads == 0  # nothing loaded at startup: a cold start stays fast
+    store.all_forecasts()  # the first request that needs forecasts loads them
+    assert db.loads == 1
     return store, db, clock
 
 

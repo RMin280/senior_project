@@ -2,7 +2,7 @@ import "server-only"
 import { cacheLife } from "next/cache"
 import { compactHistory } from "./history"
 
-// Data calls are cached for a minute (Google readings sync hourly), so going back
+// Data calls are cached for a minute (the map's for an hour), so going back
 // and forth between the map and dashboard doesn't wait on the API again.
 // 127.0.0.1, not localhost: on Windows "localhost" tries IPv6 first and every call
 // waits ~200ms before falling back to the API on IPv4
@@ -12,8 +12,8 @@ const API_URL = process.env.API_URL ?? "http://127.0.0.1:5000"
 // page on its loading skeleton forever
 const TIMEOUT_MS = 10_000
 
-function apiFetch(path: string) {
-  return fetch(`${API_URL}${path}`, { signal: AbortSignal.timeout(TIMEOUT_MS) })
+function apiFetch(path: string, timeoutMs = TIMEOUT_MS) {
+  return fetch(`${API_URL}${path}`, { signal: AbortSignal.timeout(timeoutMs) })
 }
 
 export type County = {
@@ -160,14 +160,18 @@ export type MonitorReading = {
   county_code: number
 }
 
-/* every monitor's AQI on the newest day, for the map */
+/* every monitor's AQI on the newest day, for the map. Readings only change once a
+   day (the Google sync), so this is cached for an hour: fewer chances to land on a
+   cold API. The map streams in under Suspense, so it can wait out a cold start
+   (loading the model and history) instead of failing at 10s and leaving the home
+   page's map blank. */
 export async function getMapPoints(): Promise<{
   date: string
   sites: MonitorReading[]
 } | null> {
   "use cache"
-  cacheLife("minutes")
-  const response = await apiFetch(`/api/map`)
+  cacheLife("hours")
+  const response = await apiFetch(`/api/map`, 30_000)
   if (response.status === 404) return null
   if (!response.ok) throw new Error(`API returned ${response.status}`)
   return response.json()

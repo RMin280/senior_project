@@ -149,8 +149,9 @@ def create_app(overrides=None):
     def health():
         today = central_today()
         pairs, newest = recent_county_days(today - timedelta(days=FRESH_DAYS))
-        return jsonify({"status": "ok", "counties": len(store.counties),
-                        **freshness(pairs, store.counties.index.astype(int), newest, today)})
+        codes = [c["county_code"] for c in store.list_counties()]
+        return jsonify({"status": "ok", "counties": len(codes),
+                        **freshness(pairs, codes, newest, today)})
 
     @app.get("/api/counties")
     def counties():

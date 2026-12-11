@@ -106,8 +106,15 @@ class DataStore:
         self.bundle = load_model(model_path)
 
         self._data_version = self._version()
-        self._load()
-        self._recompute(self._today())
+        if database:
+            # Loaded on the first request that needs forecasts (_ensure_fresh sees no
+            # forecast day yet), not at startup: a cold start then answers /api/map,
+            # history and pollutants without waiting for history + forecasts.
+            self._forecast_day = None
+            self._next_check = 0.0
+        else:
+            self._load()
+            self._recompute(self._today())
 
         # Model comparison results are optional (made by model/src/compare_models.py)
         self.comparison = None
@@ -236,6 +243,7 @@ class DataStore:
     # ---------- queries ----------
     def has_county(self, code: int) -> bool:
         # In memory, loaded from "Counties" at startup: saves a DB round trip per request
+        self._ensure_fresh()
         return code in self.counties.index
 
     def list_counties(self):
