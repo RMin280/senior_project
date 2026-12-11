@@ -32,7 +32,7 @@ screen.
 - `/zipcodes/<zip>`: full dashboard: forecast and trend chart, per-pollutant trends for the last 30 days, and the daily history calendar
 - `/accuracy`: how the data and forecast work, and how accurate the model is
 
-ZIPs that can't be Texas ones (not 5 digits, or another state's prefix) get a real 404 from `proxy.ts`, which also sends `/?zip=` searches made before the page's script loads on to `/map/<zip>`.
+Bad or out-of-state ZIPs get the page's own "couldn't find that ZIP code" screen. `proxy.ts` only sends `/?zip=` searches made before the page's script loads on to `/map/<zip>`.
 
 The frontend looks for the API at `http://127.0.0.1:5000` (not `localhost`, which adds ~200ms per call on Windows). To use a different address, copy `.env.example` to `.env.local` and change `API_URL`.
 
